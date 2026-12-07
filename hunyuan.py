@@ -28,6 +28,13 @@ REQUEST_TIMEOUT = 60
 MAX_RETRIES = 3
 BACKOFF_BASE = 0.5
 
+# 承载层可观测性：全局 API 调用计数（含子 agent / 工具循环里的调用）
+_CALL_COUNTER = 0
+
+
+def api_calls() -> int:
+    return _CALL_COUNTER
+
 
 class HunyuanError(Exception):
     """不可重试错误（鉴权/参数/响应格式等）。"""
@@ -98,7 +105,9 @@ class HunyuanClient:
         data_bytes = json.dumps(payload).encode("utf-8")
         last_err: Exception | None = None
 
+        global _CALL_COUNTER
         for attempt in range(self.max_retries + 1):
+            _CALL_COUNTER += 1
             req = urllib.request.Request(
                 self.base_url,
                 data=data_bytes,

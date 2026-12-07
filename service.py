@@ -1,0 +1,145 @@
+"""
+hytree 常驻服务（P1）—— 把 CLI 换成常驻进程，自主决策改为"每步一个可调度单元"。
+
+承载层：
+- ThreadingHTTPServer 提供接口，后台线程按 interval 调度 decide_step。
+- 每步独立加载/决策/执行/持久化，彻底绕开长循环被进程时长限制打断的问题。
+- 结构化日志与指标落 service_log（步数/API 调用数/耗时）。
+- 调度间隔、超时、暂停/恢复属基础设施层硬指标，不参与生长逻辑决策。
+
+生长逻辑层仍是 decide.py 里"模型自主决定下一步动作"，一字未改其决策性质。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import store
+from decide import decide_step, render_state
+
+HOST = os.environ.get("HYTREE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("HYTREE_PORT", "8765"))
+INTERVAL = float(os.environ.get("HYTREE_INTERVAL", "15"))
+
+_lock = threading.Lock()
+_running = threading.Event()
+_paused = threading.Event()
+_steps = {"n": 0}
+_started = datetime.now().isoformat()
+
+
+def _step():
+    """一个可调度单元：加载树 → 单步自主决策 → 持久化。"""
+    with _lock:
+        tree = store.load()
+        r = decide_step(tree, verbose=True)
+        _steps["n"] += 1
+        return r
+
+
+def _scheduler():
+    while _running.is_set():
+        if not _paused.is_set():
+            try:
+                _step()
+            except Exception as e:
+                store.log_service(datetime.now().isoformat(), None, None,
+                                  "error", str(e), 0.0)
+                print(f"[scheduler error] {e}", flush=True)
+        _running.wait(INTERVAL)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/status":
+            self._send({
+                "running": _running.is_set(), "paused": _paused.is_set(),
+                "started": _started, "interval": INTERVAL,
+                "steps": _steps["n"], "stats": store.service_stats(),
+            })
+        elif self.path == "/tree":
+            with _lock:
+                self._send({"tree": render_state(store.load())})
+        elif self.path == "/log":
+            self._send({"log": store.recent_service_log(30)})
+        elif self.path == "/runs":
+            self._send({"runs": store.list_runs()})
+        else:
+            self._send({"error": "unknown path"}, 404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+        try:
+            body = json.loads(raw)
+        except json.JSONDecodeError:
+            body = {}
+        if self.path == "/add":
+            intent = body.get("intent", "")
+            if not intent:
+                self._send({"error": "missing intent"}, 400)
+                return
+            from protocol import Goal
+            with _lock:
+                def do(tree):
+                    gid = f"g{len(tree.nodes)}"
+                    tree.plant_goal(Goal(id=gid, intent=intent, origin="requester"),
+                                    node_id=f"N{len(tree.nodes)}")
+                store.mutate(do)
+            self._send({"ok": True, "intent": intent})
+        elif self.path == "/step":
+            r = _step()
+            self._send({"ok": True, "step": r})
+        elif self.path == "/pause":
+            _paused.set()
+            self._send({"paused": True})
+        elif self.path == "/resume":
+            _paused.clear()
+            self._send({"paused": False})
+        elif self.path == "/shutdown":
+            self._send({"ok": True, "shutting_down": True})
+            threading.Thread(target=_shutdown, daemon=True).start()
+        else:
+            self._send({"error": "unknown path"}, 404)
+
+
+def _shutdown():
+    time.sleep(0.3)
+    _running.clear()
+    server.shutdown()
+
+
+def main():
+    global server
+    _running.set()
+    threading.Thread(target=_scheduler, daemon=True).start()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"hytree 常驻服务 http://{HOST}:{PORT}  调度间隔={INTERVAL}s", flush=True)
+    print("接口: GET /status /tree /log /runs  POST /add /step /pause /resume /shutdown", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _running.clear()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

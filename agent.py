@@ -30,6 +30,8 @@ USAGE = """用法：
   python -u agent.py tools                 # 查看子模型可用工具
   python -u agent.py accept <goal_id>      # 发起方验收通过
   python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
+  python -u agent.py serve                 # 启动常驻服务（P1）
+  python -u agent.py status                # 查看常驻服务状态与指标
   python -u agent.py reset                 # 清空树
 """
 
@@ -193,6 +195,20 @@ def main():
         cmd_verdict(args[1], True)
     elif cmd == "reject" and len(args) >= 2:
         cmd_verdict(args[1], False)
+    elif cmd == "serve":
+        import service
+        service.main()
+    elif cmd == "status":
+        import urllib.request, json as _json
+        from service import HOST, PORT
+        try:
+            with urllib.request.urlopen(f"http://{HOST}:{PORT}/status", timeout=5) as r:
+                d = _json.loads(r.read().decode("utf-8"))
+            print(f"running={d['running']} paused={d['paused']} interval={d['interval']}s "
+                  f"steps={d['steps']} started={d['started']}")
+            print(f"指标: {d['stats']}")
+        except Exception as e:
+            print(f"服务未启动或不可达：{e}")
     elif cmd == "reset":
         cmd_reset()
     else:

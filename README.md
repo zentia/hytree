@@ -56,7 +56,13 @@ python -u agent.py tools                      # 查看子模型可用工具
 python -u agent.py results                   # 查看执行结果与量化建议
 python -u agent.py accept <goal_id>           # 发起方验收通过
 python -u agent.py reject <goal_id>           # 验收拒绝（目标回到 pending）
+python -u agent.py serve                      # 启动常驻服务（P1）
+python -u agent.py status                     # 查看常驻服务状态与指标
 python -u agent.py reset                      # 清空
+
+# 常驻服务接口：GET /status /tree /log /runs
+#              POST /add {"intent":"..."} /step /pause /resume /shutdown
+# 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 ```
 
 - **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 SQLite（`hytree.db`，已 gitignore），首次运行自动从旧 `tree.json` 迁移。默认 DELETE journal 模式，`HYTREE_WAL=1` 可开启 WAL（规模化时再用）。
@@ -97,6 +103,14 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
 
+## 常驻服务（P1）
+
+`agent.py serve` 启动常驻进程：后台调度线程按 `HYTREE_INTERVAL`（默认 15s）调用一次 `decide_step`，**每步一个可调度单元**，各自加载/决策/执行/持久化，彻底绕开长循环被进程时长限制打断的问题。
+
+自主决策逻辑统一在 `decide.py`：动作集从"只管生长"扩展为**整棵树自主运转**——生长类（`merge`/`absorb`/`rebalance`/`plant`）、抽象类（`abstract`/`assign`/`refine`）、执行类（`exec`）、空闲（`idle`）。验收仍留给发起方，不进动作集。`grow.py` 改为薄封装，CLI 与常驻服务共用同一套决策逻辑。
+
+结构化日志与指标落 `service_log`（步数、实际 API 调用数、耗时），`GET /log`、`agent.py status` 可查。调度间隔、超时、暂停/恢复、熔断是承载层硬指标；"下一步做什么"仍完全由模型决定。
+
 ## 自主生长引擎（B）
 
 | 动作 | 含义 | 由谁决定 |
@@ -135,6 +149,8 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
 | `agent.py` | CLI：add / grow / show / runs / reset |
 | `executor.py` | 执行体：子模型按指派规格执行目标 + 父模型量化建议 + 验收状态 |
+| `decide.py` | 单步自主决策引擎（P1，动作集覆盖整棵树自主运转） |
+| `service.py` | 常驻 HTTP 服务 + 调度线程 + 结构化指标 |
 | `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |
 | `tools.py` | 受限工具注册表 + 子 agent 委托 |
 | `verify_p0.py` | P0 三项验收脚本 |

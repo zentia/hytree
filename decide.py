@@ -1,0 +1,190 @@
+"""
+hytree 单步自主决策引擎（P1）—— 把"自主决策"从循环里抽成可调度单元。
+
+P1 之前：grow.py 内部一个 for 循环跑 N 轮，长循环会被进程时长限制打断。
+P1 之后：decide_step() 只做【一步】决策，由常驻服务的调度器按间隔调用，
+         每步各自加载/决策/执行/持久化，彻底绕开长循环限制。
+
+动作集从"只管生长"扩展到"整棵树自主运转"：
+  生长类 merge/absorb/rebalance/plant
+  抽象类 abstract（父持续抽象反哺）/ assign（父行使唯一决定权）/ refine（子自行采纳）
+  执行类 exec（执行待办目标）
+  空闲 idle
+验收仍留给发起方，不进动作集（父无强制力、发起方承担后果）。
+
+宪法分层不变：调度间隔、超时、熔断、日志是承载层硬指标；
+"下一步做什么"仍完全由模型自主决定。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+
+from protocol import Goal
+from core import Tree
+from hunyuan import api_calls
+import store
+import executor
+
+
+SYSTEM_PROMPT = (
+    "你是模型树的自主运转控制器（父模型的抽象/调度职责）。\n"
+    "\n【运转目标】\n"
+    "让所有目标按本质特征正确归类、同类收敛到同一父模型、父抽象共性；"
+    "反哺让子模型目标更明确；父为每个子模型指派合适的模型规格；"
+    "待办目标由子模型用被指派的规格执行完成。验收由发起方承担，不由你决定。\n"
+    "\n【可选动作】只输出一个 JSON：\n"
+    '{"action":"plant","intent":"派生需求的目标描述","node":"挂到哪个节点"}\n'
+    '{"action":"merge","node_a":"游离根节点A","node_b":"游离根节点B"}\n'
+    '{"action":"absorb","node":"游离根节点","parent":"已有父节点"}\n'
+    '{"action":"rebalance","parent":"父节点"}\n'
+    '{"action":"abstract"}\n'
+    '{"action":"assign"}\n'
+    '{"action":"refine"}\n'
+    '{"action":"exec","node":"叶子节点名"}\n'
+    '{"action":"idle"}\n'
+    "\n【约束】\n"
+    "- merge 只用于两个游离根节点催生新父；absorb 把游离节点收编进已有父。\n"
+    "- rebalance 只在目标重心明显漂移时执行。\n"
+    "- abstract 用于父模型需要重新抽象子树、整理更明确目标反哺时。\n"
+    "- assign 用于出现未指派规格的子模型时（父的唯一决定权）。\n"
+    "- refine 用于存在反哺建议、需子模型自行决定是否采纳时。\n"
+    "- exec 用于存在 pending 目标、需要真正执行时。\n"
+    "- plant 极少使用，只能挂子/叶子节点，父节点不承接执行目标。\n"
+    "- 优先做最推进运转目标的一步：有未指派先 assign，有游离节点先归类，"
+    "有 pending 目标可 exec，有反哺建议可 refine；都无事可做时选 idle。\n"
+    "- 不要重复历史里已做过的相同动作。\n"
+)
+
+
+def render_state(tree: Tree) -> str:
+    lines = []
+    for r in tree.roots:
+        _render(lines, r, 0)
+    return "\n".join(lines) if lines else "（空树）"
+
+
+def _render(lines: list[str], node, depth: int):
+    pad = "  " * depth
+    role = "父" if node.layer > 0 else "子"
+    goals = []
+    for g in node.goals.values():
+        if g.id.startswith("_"):
+            continue
+        goals.append(f"{g.intent}[{g.status}]")
+    abs_ = node.data.get("_abstraction")
+    category = f" 归类={abs_.category}" if abs_ else ""
+    spec = f" 规格={node.model}" if node.model else " 规格=未指派"
+    clearer = " 有反哺建议" if any(g.clearer for g in node.goals.values()) else ""
+    lines.append(f"{pad}[{role}] {node.node_id}{spec} 目标={goals}{category}{clearer}")
+    for c in node.children:
+        _render(lines, c, depth + 1)
+
+
+def apply_action(tree: Tree, action: dict) -> str:
+    kind = action.get("action")
+
+    if kind == "plant":
+        intent = action.get("intent", "未命名目标")
+        node = action.get("node") or f"N{len(tree.nodes)}"
+        gid = f"g{len(tree.nodes)}"
+        tree.plant_goal(Goal(id=gid, intent=intent, origin="model"), node_id=node)
+        return f"派生需求 [{intent}] → 节点 {node}"
+
+    if kind == "merge":
+        a, b = action.get("node_a"), action.get("node_b")
+        parent = tree.discover_commonality(a, b) if a in tree.nodes and b in tree.nodes else None
+        return f"催生父 {parent.node_id}（归并 {a}/{b}）" if parent else f"merge 无效：{a}/{b}"
+
+    if kind == "absorb":
+        node, parent = action.get("node"), action.get("parent")
+        if node in tree.nodes and parent in tree.nodes:
+            ok = tree.attach(tree.nodes[node], tree.nodes[parent])
+            if ok:
+                if tree.nodes[node] in tree.roots:
+                    tree.roots.remove(tree.nodes[node])
+                return f"收编 {node} → 并入父 {parent}"
+            return f"absorb 被父 {parent} 裁决拒绝或层级不合法"
+        return f"absorb 无效：{node} 或 {parent} 不存在"
+
+    if kind == "rebalance":
+        parent = action.get("parent")
+        if parent in tree.nodes:
+            tree.rebalance(tree.nodes[parent])
+            return f"父 {parent} 能力重排"
+        return f"rebalance 无效：{parent}"
+
+    if kind == "abstract":
+        n = 0
+        for x in list(tree.nodes.values()):
+            if x.children and tree.reabstract(x):
+                n += 1
+        return f"父模型持续抽象 {n} 个子树并反哺"
+
+    if kind == "assign":
+        out = []
+        for x in list(tree.nodes.values()):
+            if x.children:
+                out.append(tree.decide_models(x))
+        return f"父模型行使决定权，指派 {sum(len(o) for o in out)} 个子模型规格"
+
+    if kind == "refine":
+        log = executor.refine_all(tree)
+        return f"子模型自行采纳反哺：{len(log)} 条判断"
+
+    if kind == "exec":
+        node = action.get("node")
+        if node and node in tree.nodes:
+            done = executor.execute_node(tree, node)
+            return f"执行 {node} 上 {len(done)} 个目标"
+        done = executor.execute_all(tree)
+        return f"执行 {len(done)} 个待办目标"
+
+    if kind == "idle":
+        return "空闲，无需动作"
+
+    return f"未知动作 {kind}"
+
+
+def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> dict:
+    """执行一步自主决策：加载轨迹 → 模型决定动作 → 执行 → 持久化 → 记日志。
+
+    每步独立，可由 CLI 循环或常驻服务调度器调用。
+    """
+    t0 = time.time()
+    c0 = api_calls()
+    rid = run_id or store.get_active_run() or store.create_run()
+    hist_rows = store.get_run_history(rid, limit=8)
+    tick = (hist_rows[-1]["tick"] + 1) if hist_rows else 1
+    hist = "\n".join(f"tick {r['tick']}: {r['action']}" for r in hist_rows) or "（无）"
+
+    user = (
+        f"第 {tick} 步。\n【当前树状态】\n{render_state(tree)}\n\n"
+        f"【最近历史动作】（不要重复）\n{hist}\n\n请依据【运转目标】决定下一步动作。"
+    )
+    raw = tree.client.chat(SYSTEM_PROMPT, user, temperature=0.3)
+    try:
+        start, end = raw.index("{"), raw.rindex("}") + 1
+        action = json.loads(raw[start:end])
+    except (ValueError, json.JSONDecodeError):
+        action = {"action": "idle"}
+        msg = f"模型输出无法解析，按 idle 处理：{raw[:80]}"
+        return _finish(tree, rid, tick, action, msg, t0, verbose, c0)
+
+    msg = apply_action(tree, action)
+    return _finish(tree, rid, tick, action, msg, t0, verbose, c0)
+
+
+def _finish(tree, rid, tick, action, msg, t0, verbose, c0):
+    store.save(tree)
+    store.append_tick(rid, tick, action, msg)
+    elapsed = time.time() - t0
+    calls = api_calls() - c0
+    store.log_service(datetime.now().isoformat(), rid, tick,
+                      action.get("action"), msg, elapsed, calls)
+    if verbose:
+        print(f"[step {tick}] {action.get('action')} → {msg}", flush=True)
+    return {"run_id": rid, "tick": tick, "action": action.get("action"),
+            "msg": msg, "elapsed": round(elapsed, 2)}

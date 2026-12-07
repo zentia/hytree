@@ -73,6 +73,16 @@ def _ensure_schema(conn: sqlite3.Connection):
             ts     TEXT NOT NULL,
             PRIMARY KEY (run_id, tick)
         );
+        CREATE TABLE IF NOT EXISTS service_log (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts        TEXT NOT NULL,
+            run_id    TEXT,
+            tick      INTEGER,
+            action    TEXT,
+            msg       TEXT,
+            elapsed   REAL,
+            api_calls INTEGER DEFAULT 0
+        );
     """)
     # 兼容已有库：缺 model 列时补上
     cols = {r[1] for r in conn.execute("PRAGMA table_info(nodes)")}
@@ -262,6 +272,43 @@ def get_run_history(run_id: str, limit: int = 8) -> list[dict]:
             "SELECT tick, action, msg FROM tick_log WHERE run_id=? ORDER BY tick DESC LIMIT ?",
             (run_id, limit)).fetchall()
         return [{"tick": t, "action": a, "msg": m} for t, a, m in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def log_service(ts: str, run_id: str | None, tick: int | None,
+                action: str, msg: str, elapsed: float, api_calls: int = 0):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO service_log (ts,run_id,tick,action,msg,elapsed,api_calls) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (ts, run_id, tick, action, msg, elapsed, api_calls))
+    finally:
+        conn.close()
+
+
+def service_stats() -> dict:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(api_calls),0), COALESCE(AVG(elapsed),0), MAX(ts) "
+            "FROM service_log").fetchone()
+        return {"steps": row[0], "api_calls": row[1],
+                "avg_elapsed": round(row[2], 2), "last_ts": row[3]}
+    finally:
+        conn.close()
+
+
+def recent_service_log(limit: int = 20) -> list[dict]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT ts,tick,action,msg,elapsed,api_calls FROM service_log "
+            "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{"ts": t, "tick": k, "action": a, "msg": m,
+                 "elapsed": e, "api_calls": c} for t, k, a, m, e, c in rows]
     finally:
         conn.close()
 
