@@ -101,6 +101,21 @@ def delete(gid: str) -> dict:
     return {"ok": store.delete_goal(gid), "gid": gid}
 
 
+def execute(node_id: str = "") -> dict:
+    """立即执行目标；与决策步共用锁，提交前合并用户局部改动。"""
+    import service
+    import executor
+    from decide import merge_external_changes
+    with service._lock:
+        tree = store.load()
+        done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
+        handled = merge_external_changes(tree, protected=set(done.keys()))
+        store.save(tree)
+        store.clear_deletions(handled)
+    return {"ok": True, "count": len(done),
+            "done": {k: v[:140] for k, v in done.items()}}
+
+
 def verdict(gid: str, action: str) -> dict:
     """局部更新，不动其它节点，避免与决策步的全量 save 互相覆盖。"""
     spec = VERDICT_FIELDS.get(action)

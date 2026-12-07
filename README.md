@@ -67,7 +67,7 @@ python -u agent.py reset                      # 清空
 
 # 常驻服务接口：GET / (控制台) /status /tree /log /runs /budget
 #                     /api/overview /api/results /api/goals
-#              POST /add {"intent":"..."} /api/verdict /api/delete /step /pause /resume /shutdown
+#              POST /add {"intent":"..."} /api/verdict /api/delete /api/exec /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
 ```
@@ -117,10 +117,12 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 顶部指标：节点/父、待办、待验收、执行失败、今日调用与异常线；状态徽章显示运行中/决策中/暂停/熔断
 - 投喂框：回车或点按钮投递事件
 - 左列：结构化模型树（嵌套渲染，含规格、归类、目标状态）+ 最近日志
-- 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态
+- 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态；**pending 项带「执行」按钮**，标题处有「执行全部待办」
 - 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
 
 **删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide._merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
+
+**立即执行**：Web 的「执行」/「执行全部待办」按钮、REPL 的 `e <序号>` / `e all`、HTTP `POST /api/exec {"node":"..."}`，都走 `web.execute`——与决策步共用 `_lock`，执行完 `merge_external_changes(tree, protected=本次执行的 gid)` 再落库，避免把刚产出的状态回退成库里的旧状态。执行耗时可能较长，前端按钮会显示"执行中…"。
 
 **prune 动作**：模型可自主选 `{"action":"prune","node":"..."}` 清理**空节点**（无任何具体目标；父仅含 `_common` 归类目标也算空）。`core.Tree.prune` 拒绝清理仍有目标的节点；父节点被清理时子节点按"断裂可存活"变为游离根，后续仍由模型决定归类。紧凑视图对空节点标 `<空节点>` 供模型识别。
 
@@ -142,6 +144,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `a <序号>` / `j <序号>` | 验收通过 / 拒绝（回到 pending） |
 | `x <序号>` | 重试执行失败项 |
 | `g` / `d <序号>` | 列出全部目标 / 按序号删除目标 |
+| `e <序号>` / `e all` | 立即执行该目标 / 执行全部待办 |
 | `t` / `l` / `h` / `q` | 树结构 / 最近日志 / 帮助 / 退出并停服务 |
 
 `assign`/`abstract`/`refine`/`grow` 这些动作服务会自主选择，日常无需手动调用；`serve`、`models`、`cache`、`tools` 等保留为高级命令。

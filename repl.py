@@ -23,6 +23,7 @@ HELP = """命令：
   a <序号>       验收通过        j <序号>  验收拒绝（回到 pending）
   x <序号>       重试执行失败项
   g              列出全部目标      d <序号>  删除目标
+  e <序号>       立即执行该目标     e all    执行全部待办
   t              树结构          l        最近日志
   h              帮助            q        退出并停止服务
 """
@@ -142,6 +143,26 @@ def cmd_delete(arg: str, goal_order: list[str]):
     print(f"{gid} 已删除" if web.delete(gid)["ok"] else f"{gid} 不存在")
 
 
+def cmd_exec(arg: str, goal_order: list[str]):
+    import web
+    if arg == "all":
+        r = web.execute()
+        print(f"已执行 {r['count']} 个待办目标")
+        return
+    if not arg.isdigit() or not (1 <= int(arg) <= len(goal_order)):
+        print("序号无效，先输入 g 查看全部目标；或 e all 执行全部待办")
+        return
+    gid = goal_order[int(arg) - 1]
+    tree = store.load()
+    nid = next((n for n, node in tree.nodes.items() if gid in node.goals), None)
+    if nid is None:
+        print(f"{gid} 不存在")
+        return
+    print(f"正在执行 {gid}@{nid} ...")
+    r = web.execute(nid)
+    print(f"已执行 {r['count']} 个目标" if r["count"] else f"{gid} 不是 pending 状态或无可执行目标")
+
+
 def cmd_log():
     rows = store.recent_service_log(10)
     for r in rows:
@@ -192,6 +213,8 @@ def main():
             goal_order = cmd_goals()
         elif cmd in ("d", "delete"):
             cmd_delete(arg, goal_order)
+        elif cmd in ("e", "exec"):
+            cmd_exec(arg, goal_order)
         elif cmd in ("t", "tree"):
             print(render_state(store.load()))
         elif cmd in ("l", "log"):

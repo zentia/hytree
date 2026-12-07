@@ -38,6 +38,8 @@
     border-radius: 8px; padding: 16px; margin-bottom: 16px; }
   section > h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted);
     font-weight: 600; letter-spacing: .4px; display: flex; align-items: center; gap: 8px; }
+  section > h2 .spacer { flex: 1; }
+  section > h2 button { font-size: 12px; padding: 3px 10px; }
   .count { background: var(--chip); border-radius: 8px; padding: 0 7px; font-size: 12px; color: var(--fg); }
   .feed { display: flex; gap: 8px; }
   input[type=text] { flex: 1; background: var(--bg); color: var(--fg);
@@ -107,7 +109,10 @@
         <div id="tree"></div>
       </section>
       <section>
-        <h2>全部目标 <span class="count" id="goals-count"></span></h2>
+        <h2>全部目标 <span class="count" id="goals-count"></span>
+          <span class="spacer"></span>
+          <button class="primary" id="exec-all" onclick="execAll(this)">执行全部待办</button>
+        </h2>
         <ul class="items" id="goals"></ul>
       </section>
       <section>
@@ -200,7 +205,9 @@ async function refresh() {
       `<li><div class="item-top"><div class="txt">
         <div class="intent">${esc(x.intent)}</div>
         <div class="meta">${esc(x.gid)} · ${esc(x.nid)}<span class="st ${esc(x.status)}">${esc(x.status)}</span></div>
-       </div><div class="actions"><button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
+       </div><div class="actions">
+       ${x.status === "pending" ? `<button class="ok" onclick="execGoal('${esc(x.nid)}',this)">执行</button>` : ""}
+       <button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
        </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
     $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
       `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
@@ -223,6 +230,22 @@ async function verdict(gid, action, btn) {
   btn.disabled = true;
   await api("/api/verdict", {gid, action});
   refresh();
+}
+
+async function execGoal(nid, btn) {
+  btn.disabled = true;
+  const old = btn.textContent; btn.textContent = "执行中…";
+  try { await api("/api/exec", {node: nid}); } finally {
+    btn.textContent = old; btn.disabled = false; refresh();
+  }
+}
+
+async function execAll(btn) {
+  btn.disabled = true;
+  const old = btn.textContent; btn.textContent = "执行中…";
+  try { await api("/api/exec", {}); } finally {
+    btn.textContent = old; btn.disabled = false; refresh();
+  }
 }
 
 async function delGoal(gid, btn) {

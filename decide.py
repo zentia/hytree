@@ -233,7 +233,7 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 
 
-def _merge_external_changes(tree: Tree):
+def merge_external_changes(tree: Tree, protected: set[str] | None = None):
     """提交前合并用户在决策步期间做出的局部改动（验收/拒绝/重试/删除）。
 
     决策步持有开始时的快照；用户通过 Web/REPL/CLI 的局部更新只改单个 Goal。
@@ -253,6 +253,8 @@ def _merge_external_changes(tree: Tree):
         if fn is None:
             continue
         for gid, g in node.goals.items():
+            if protected and gid in protected:
+                continue   # 本次刚执行产出的状态，不能被库里的旧状态回退
             fg = fn.goals.get(gid)
             if fg is None:
                 continue
@@ -264,7 +266,7 @@ def _merge_external_changes(tree: Tree):
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
-    handled = _merge_external_changes(tree)
+    handled = merge_external_changes(tree)
     store.save(tree)
     store.clear_deletions(handled)   # 只清本次已合并的，避免误删竞态新增的记录
     store.append_tick(rid, tick, action, msg)
