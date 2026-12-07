@@ -10,7 +10,7 @@ from __future__ import annotations
 import sys
 
 from protocol import Goal
-from store import load, save, mutate, list_runs, get_run_history
+from store import load, save, mutate, list_runs, get_run_history, cache_size, clear_cache
 from grow import grow, render_state
 from hunyuan import abstract_client, child_client
 import executor
@@ -32,6 +32,7 @@ USAGE = """用法：
   python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
   python -u agent.py serve                 # 启动常驻服务（P1）
   python -u agent.py status                # 查看常驻服务状态与指标
+  python -u agent.py cache [clear]         # 查看归纳缓存条数 / 清空
   python -u agent.py reset                 # 清空树
 """
 
@@ -195,6 +196,12 @@ def main():
         cmd_verdict(args[1], True)
     elif cmd == "reject" and len(args) >= 2:
         cmd_verdict(args[1], False)
+    elif cmd == "cache":
+        if len(args) >= 2 and args[1] == "clear":
+            clear_cache()
+            print("归纳缓存已清空")
+        else:
+            print(f"归纳缓存条数: {cache_size()}")
     elif cmd == "serve":
         import service
         service.main()

@@ -58,6 +58,7 @@ python -u agent.py accept <goal_id>           # 发起方验收通过
 python -u agent.py reject <goal_id>           # 验收拒绝（目标回到 pending）
 python -u agent.py serve                      # 启动常驻服务（P1）
 python -u agent.py status                     # 查看常驻服务状态与指标
+python -u agent.py cache [clear]              # 查看归纳缓存条数 / 清空（P3）
 python -u agent.py reset                      # 清空
 
 # 常驻服务接口：GET /status /tree /log /runs
@@ -110,6 +111,16 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 自主决策逻辑统一在 `decide.py`：动作集从"只管生长"扩展为**整棵树自主运转**——生长类（`merge`/`absorb`/`rebalance`/`plant`）、抽象类（`abstract`/`assign`/`refine`）、执行类（`exec`）、空闲（`idle`）。验收仍留给发起方，不进动作集。`grow.py` 改为薄封装，CLI 与常驻服务共用同一套决策逻辑。
 
 结构化日志与指标落 `service_log`（步数、实际 API 调用数、耗时），`GET /log`、`agent.py status` 可查。调度间隔、超时、暂停/恢复、熔断是承载层硬指标；"下一步做什么"仍完全由模型决定。
+
+## 缓存与批量归纳（P3）
+
+| 项 | 位置 | 实测效果 |
+|----|------|---------|
+| 批量指派 | `core.py: decide_models_batch` | 3 父 11 子：4 次调用 → 1 次 |
+| 批量抽象 | `core.py: reabstract_batch` | 3 父：3 次 → 1 次 |
+| 归纳缓存 | `store.py: induction_cache` | 树状态不变时 0 次调用 |
+
+子树签名（`_subtree_signature`）只含归纳**输入**（intent/status），排除 model/clearer/result 等输出，避免写回后缓存自我失效；缓存按父粒度共享，批量与单父路径互通。`agent.py cache` 查看条数，`cache clear` 清空。
 
 ## 自主生长引擎（B）
 

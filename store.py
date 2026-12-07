@@ -73,6 +73,12 @@ def _ensure_schema(conn: sqlite3.Connection):
             ts     TEXT NOT NULL,
             PRIMARY KEY (run_id, tick)
         );
+        CREATE TABLE IF NOT EXISTS induction_cache (
+            key     TEXT PRIMARY KEY,
+            kind    TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            ts      TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS service_log (
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
             ts        TEXT NOT NULL,
@@ -272,6 +278,44 @@ def get_run_history(run_id: str, limit: int = 8) -> list[dict]:
             "SELECT tick, action, msg FROM tick_log WHERE run_id=? ORDER BY tick DESC LIMIT ?",
             (run_id, limit)).fetchall()
         return [{"tick": t, "action": a, "msg": m} for t, a, m in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def get_cache(key: str, kind: str) -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT payload FROM induction_cache WHERE key=? AND kind=?",
+                           (key, kind)).fetchone()
+        return json.loads(row[0]) if row else None
+    finally:
+        conn.close()
+
+
+def put_cache(key: str, kind: str, payload: dict):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO induction_cache VALUES (?,?,?,?)",
+                         (key, kind, json.dumps(payload, ensure_ascii=False),
+                          datetime.now().isoformat()))
+    finally:
+        conn.close()
+
+
+def clear_cache():
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("DELETE FROM induction_cache")
+    finally:
+        conn.close()
+
+
+def cache_size() -> int:
+    conn = _connect()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM induction_cache").fetchone()[0]
     finally:
         conn.close()
 

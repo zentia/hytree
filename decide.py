@@ -117,18 +117,14 @@ def apply_action(tree: Tree, action: dict) -> str:
         return f"rebalance 无效：{parent}"
 
     if kind == "abstract":
-        n = 0
-        for x in list(tree.nodes.values()):
-            if x.children and tree.reabstract(x):
-                n += 1
-        return f"父模型持续抽象 {n} 个子树并反哺"
+        parents = [x for x in tree.nodes.values() if x.children]
+        n = tree.reabstract_batch(parents)
+        return f"父模型批量抽象 {n} 个子树并反哺（未命中缓存者才调模型）"
 
     if kind == "assign":
-        out = []
-        for x in list(tree.nodes.values()):
-            if x.children:
-                out.append(tree.decide_models(x))
-        return f"父模型行使决定权，指派 {sum(len(o) for o in out)} 个子模型规格"
+        parents = [x for x in tree.nodes.values() if x.children]
+        n = tree.decide_models_batch(parents)
+        return f"父模型行使决定权，批量指派 {n} 个子模型规格"
 
     if kind == "refine":
         log = executor.refine_all(tree)

@@ -17,11 +17,39 @@ hytree 树编排层 —— 让节点长成树。
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Optional
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
-from hunyuan import HunyuanClient, abstract_client
+from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
+
+
+def _subtree_signature(parent: Node) -> str:
+    """父子树的状态签名：只含归纳的【输入】。
+
+    排除所有归纳产出（model / clearer / _abstraction / result / success_criteria），
+    否则动作写回后签名就变、缓存必然失效。intent/status 变化代表树状态真变了，应失效。
+    """
+    state = {"parent": parent.node_id, "children": []}
+    for c in parent.children:
+        state["children"].append({
+            "node": c.node_id,
+            "goals": [[gid, g.intent, g.status]
+                      for gid, g in c.goals.items() if not gid.startswith("_")],
+        })
+    blob = json.dumps(state, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def _cache_get(key: str, kind: str):
+    import store   # 局部导入，避免 store↔core 循环
+    return store.get_cache(key, kind)
+
+
+def _cache_put(key: str, kind: str, payload: dict):
+    import store
+    store.put_cache(key, kind, payload)
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +170,24 @@ class Tree:
                     targets.append({"gid": gid, "node": child.node_id, "intent": g.intent})
         if not targets:
             return None
-        abstraction = self.abstractor.abstract([t["intent"] for t in targets], targets)
+        key = f"abstract:{_subtree_signature(parent)}"
+        cached = _cache_get(key, "abstract")
+        if cached is None:
+            abstraction = self.abstractor.abstract([t["intent"] for t in targets], targets)
+            cached = {"category": abstraction.category,
+                      "commonalities": abstraction.commonalities,
+                      "clearer": abstraction.clearer_goals,
+                      "advice": [[a.value, c] for a, c in abstraction.advice]}
+            _cache_put(key, "abstract", cached)
+        return self._apply_abstraction(parent, cached)
+
+    def _apply_abstraction(self, parent: Node, cached: dict) -> Abstraction:
+        abstraction = Abstraction(
+            category=cached.get("category", ""),
+            commonalities=cached.get("commonalities", []),
+            advice=[(AdviceLevel(a), c) for a, c in cached.get("advice", [])],
+            clearer_goals=cached.get("clearer", []),
+        )
         clearer_map = {str(c.get("gid", "")).split("@")[0]: c.get("clearer", "")
                        for c in abstraction.clearer_goals if c.get("gid")}
         for child in parent.children:
@@ -152,6 +197,53 @@ class Tree:
                     g.clearer = clearer_map[gid]
         parent.goals = {"_common": Goal(id=abstraction.category, intent=abstraction.category)}
         return abstraction
+
+    def reabstract_batch(self, parents: list[Node]) -> int:
+        """批量抽象：一次 API 调用处理所有父，缓存按父粒度共享。
+
+        未命中缓存的父才进批量请求；命中者直接复用，不产生任何调用。
+        """
+        parents = [p for p in parents if p.children]
+        if not parents:
+            return 0
+        sigs = {p.node_id: _subtree_signature(p) for p in parents}
+        payloads = {p.node_id: _cache_get(f"abstract:{sigs[p.node_id]}", "abstract")
+                    for p in parents}
+        missing = [p for p in parents if payloads[p.node_id] is None]
+        if missing:
+            lines = []
+            for p in missing:
+                for c in p.children:
+                    for gid, g in c.goals.items():
+                        if not gid.startswith("_"):
+                            lines.append(f"{gid}@{c.node_id} (父 {p.node_id}): {g.intent}")
+            system = (
+                "你是模型树中的父模型群，负责抽象。"
+                "下面按父分组列出各父下子模型的目标。请为每个父归纳更高层共性（分类）、"
+                "抽出共同特征，并把每个目标整理成更明确的表述。\n"
+                "只输出 JSON："
+                '{"groups":[{"parent":"父节点名","category":"分类名",'
+                '"commonalities":["共性"],"clearer":[{"gid":"目标id",'
+                '"clearer":"更明确的目标表述"}]}]}'
+            )
+            raw = self.client.chat(system, "目标列表：\n" + "\n".join(lines))
+            try:
+                groups = json.loads(raw).get("groups", [])
+            except json.JSONDecodeError:
+                groups = []
+            by_parent = {g.get("parent"): g for g in groups}
+            for p in missing:
+                g = by_parent.get(p.node_id, {})
+                payloads[p.node_id] = {
+                    "category": g.get("category", ""),
+                    "commonalities": g.get("commonalities", []),
+                    "clearer": g.get("clearer", []),
+                    "advice": [[AdviceLevel.FUZZY.value, "倾向：聚焦共同特征"]],
+                }
+                _cache_put(f"abstract:{sigs[p.node_id]}", "abstract", payloads[p.node_id])
+        for p in parents:
+            self._apply_abstraction(p, payloads[p.node_id])
+        return len(parents)
 
     # --- 父模型唯一的决定权：决定子模型用哪个规格 -------------------------
     def decide_models(self, parent: Node) -> dict[str, str]:
@@ -163,34 +255,76 @@ class Tree:
         """
         if parent is None or not parent.children:
             return {}
-        from hunyuan import HY_ABSTRACT_MODEL, HY_CHILD_MODEL
-        children = parent.children
-        lines = []
-        for c in children:
-            intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
-            lines.append(f"{c.node_id}: {intents}")
-        system = (
-            "你是模型树中的父模型。你拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
-            f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
-            f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
-            "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断。\n"
-            "只输出 JSON，格式："
-            '{"assignments":{"子模型名":"模型规格"}}'
-        )
-        user = "子模型与其目标：\n" + "\n".join(lines)
-        raw = self.client.chat(system, user)
-        try:
-            assignments = json.loads(raw).get("assignments", {})
-        except json.JSONDecodeError:
-            assignments = {}
+        key = f"assign:{_subtree_signature(parent)}"
+        assignments = _cache_get(key, "assign")
+        if assignments is None:
+            children = parent.children
+            lines = []
+            for c in children:
+                intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
+                lines.append(f"{c.node_id}: {intents}")
+            system = (
+                "你是模型树中的父模型。你拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
+                f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
+                f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
+                "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断。\n"
+                "只输出 JSON，格式："
+                '{"assignments":{"子模型名":"模型规格"}}'
+            )
+            raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
+            try:
+                assignments = json.loads(raw).get("assignments", {})
+            except json.JSONDecodeError:
+                assignments = {}
+            _cache_put(key, "assign", assignments)
+        return self._apply_assignments(parent, assignments)
+
+    def _apply_assignments(self, parent: Node, assignments: dict) -> dict[str, str]:
         result = {}
-        for c in children:
+        for c in parent.children:
             spec = assignments.get(c.node_id)
             if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
             c.model = spec
             result[c.node_id] = spec
         return result
+
+    def decide_models_batch(self, parents: list[Node]) -> int:
+        """批量指派规格：一次 API 调用处理所有父，缓存按父粒度共享。"""
+        parents = [p for p in parents if p.children]
+        if not parents:
+            return 0
+        sigs = {p.node_id: _subtree_signature(p) for p in parents}
+        all_assign = {p.node_id: _cache_get(f"assign:{sigs[p.node_id]}", "assign")
+                      for p in parents}
+        missing = [p for p in parents if all_assign[p.node_id] is None]
+        if missing:
+            lines = []
+            for p in missing:
+                for c in p.children:
+                    intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
+                    lines.append(f"{c.node_id} (父 {p.node_id}): {intents}")
+            system = (
+                "你是模型树中的父模型群，拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
+                f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
+                f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
+                "依据每个子模型承接目标的本质判断。只输出 JSON："
+                '{"assignments":{"子模型名":"模型规格"}}'
+            )
+            raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
+            try:
+                batch = json.loads(raw).get("assignments", {})
+            except json.JSONDecodeError:
+                batch = {}
+            for p in missing:
+                own = {c.node_id: batch[c.node_id]
+                       for c in p.children if c.node_id in batch}
+                all_assign[p.node_id] = own
+                _cache_put(f"assign:{sigs[p.node_id]}", "assign", own)
+        total = 0
+        for p in parents:
+            total += len(self._apply_assignments(p, all_assign[p.node_id]))
+        return total
 
     # --- 能力重排（由大模型判断重心） -------------------------------------
     def rebalance(self, parent: Node) -> dict[str, list[str]]:
