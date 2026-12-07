@@ -49,6 +49,13 @@ python -u agent.py show                       # 查看当前树
 python -u agent.py runs                       # 查看生长 run 与决策轨迹
 python -u agent.py models                     # 查看模型分层与父模型的实际指派
 python -u agent.py assign                     # 让所有父模型行使决定权，指派子模型规格
+python -u agent.py abstract                   # 父模型持续抽象子树并反哺更明确的目标
+python -u agent.py refine                     # 子模型自行决定是否采纳父的反哺建议
+python -u agent.py exec [node_id]             # 执行待办目标（不指定则执行全部叶子）
+python -u agent.py tools                      # 查看子模型可用工具
+python -u agent.py results                   # 查看执行结果与量化建议
+python -u agent.py accept <goal_id>           # 发起方验收通过
+python -u agent.py reject <goal_id>           # 验收拒绝（目标回到 pending）
 python -u agent.py reset                      # 清空
 ```
 
@@ -69,6 +76,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 ```
 
 - **子模型执行**：`exec` 用 `child_client(node.model)` 执行叶子上所有 pending 目标，真正消费父模型唯一的决定权。产出与状态持久化。
+- **抽象反哺**：父模型 `abstract`（`reabstract`）持续把子树目标归类、抽共性，并整理出"更明确的目标表述"写入 `Goal.clearer`；执行时作为参考上下文注入。`refine` 让子模型**自行决定是否采纳**并改写自己的目标——父无强制力，采纳权在子模型手里。催生新父时也会自动生成反哺。
 - **父模型量化建议**：执行后父模型给出"如何判断达标"的可量化建议（`success_criteria`）——可量化是一种抽象能力，只是建议，非硬性指标。
 - **发起方验收**：`accept` 通过；`reject` 让目标回到 pending，可被重新执行。`results` 查看结果、建议与状态。
 

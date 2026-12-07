@@ -32,15 +32,26 @@ class Abstractor:
         # 父模型的抽象能力 → 抽象层模型（hy4-flash）
         self.client = client or abstract_client()
 
-    def abstract(self, child_intents: list[str]) -> Abstraction:
-        """让大模型归纳：这些目标同属什么更高层共性？抽出的共性是什么？"""
+    def abstract(self, child_intents: list[str], targets: list[dict] | None = None) -> Abstraction:
+        """让大模型归纳：共性是什么？并把每个目标整理成更明确的表述（clearer_goals）。
+
+        targets 形如 [{"gid":..., "node":..., "intent":...}]，用于把抽象反哺到具体子模型。
+        """
         system = (
             "你是模型树中的父模型，负责抽象。"
-            "你会收到若干子模型的目标描述，请归纳它们同属的更高层共性（分类），"
-            "并抽出共同特征。只输出 JSON，格式固定为："
-            '{"category":"分类名","commonalities":["共性1","共性2"]}'
+            "你会收到若干子模型的目标描述，请归纳它们同属的更高层共性（分类）、抽出共同特征，"
+            "并把每个目标整理成一条更明确、更聚焦的表述（让子模型的目标更清楚）。\n"
+            "只输出 JSON，格式固定为："
+            '{"category":"分类名","commonalities":["共性1"],'
+            '"clearer":[{"gid":"目标id","clearer":"更明确的目标表述"}]}'
         )
-        user = "子模型目标列表：\n" + "\n".join(f"- {i}" for i in child_intents)
+        lines = []
+        if targets:
+            for t in targets:
+                lines.append(f"{t['gid']}@{t['node']}: {t['intent']}")
+        else:
+            lines = [f"- {i}" for i in child_intents]
+        user = "子模型目标列表：\n" + "\n".join(lines)
         raw = self.client.chat(system, user)
         try:
             data = json.loads(raw)
@@ -50,6 +61,7 @@ class Abstractor:
             category=data.get("category", "未归类"),
             commonalities=data.get("commonalities", []),
             advice=[(AdviceLevel.FUZZY, "倾向：聚焦共同特征")],
+            clearer_goals=data.get("clearer", []),
         )
 
 
@@ -81,8 +93,13 @@ class Tree:
         # 只有游离根节点才能被合并出新父（自底向上生长）。
         if a.parent is not None or b.parent is not None:
             return None
-        intents = [g.intent for g in a.goals.values()] + [g.intent for g in b.goals.values()]
-        abstraction = self.abstractor.abstract(intents)
+        targets = []
+        for node in (a, b):
+            for gid, g in node.goals.items():
+                if not gid.startswith("_"):
+                    targets.append({"gid": gid, "node": node.node_id, "intent": g.intent})
+        intents = [t["intent"] for t in targets]
+        abstraction = self.abstractor.abstract(intents, targets)
 
         parent = Node(f"P_{leaf_a}_{leaf_b}", layer=max(a.layer, b.layer) + 1)
         self.nodes[parent.node_id] = parent
@@ -93,14 +110,48 @@ class Tree:
             if child in self.roots:
                 self.roots.remove(child)
 
+        # 反哺：把"更明确的目标表述"作为建议写到承接它的 Goal 上（非强制，采纳权在子）。
+        # 存到 Goal 而非 node.data，重排迁移原 Goal 对象时天然跟随。
+        clearer_map = {str(c.get("gid", "")).split("@")[0]: c.get("clearer", "")
+                       for c in abstraction.clearer_goals if c.get("gid")}
         for child in (a, b):
             child.data["_abstraction"] = abstraction
+            for gid, g in child.goals.items():
+                if gid in clearer_map:
+                    g.clearer = clearer_map[gid]
 
         parent.goals = {"_common": Goal(id=abstraction.category, intent=abstraction.category)}
         self.roots.append(parent)
         # 父模型诞生即行使其唯一决定权：为子模型指派规格
         self.decide_models(parent)
         return parent
+
+    # --- 父模型持续抽象并反哺 ---------------------------------------------
+    def reabstract(self, parent: Node) -> Abstraction | None:
+        """父模型重新抽象自己的子树：归类、抽共性、整理更明确的目标反哺给子模型。
+
+        抽象不是只在催生时发生一次，父持续"整理目标和约束给子模型"。
+        反哺是建议（父无强制力），采纳权在子模型。
+        """
+        if parent is None or not parent.children:
+            return None
+        targets = []
+        for child in parent.children:
+            for gid, g in child.goals.items():
+                if not gid.startswith("_"):
+                    targets.append({"gid": gid, "node": child.node_id, "intent": g.intent})
+        if not targets:
+            return None
+        abstraction = self.abstractor.abstract([t["intent"] for t in targets], targets)
+        clearer_map = {str(c.get("gid", "")).split("@")[0]: c.get("clearer", "")
+                       for c in abstraction.clearer_goals if c.get("gid")}
+        for child in parent.children:
+            child.data["_abstraction"] = abstraction
+            for gid, g in child.goals.items():
+                if gid in clearer_map:
+                    g.clearer = clearer_map[gid]
+        parent.goals = {"_common": Goal(id=abstraction.category, intent=abstraction.category)}
+        return abstraction
 
     # --- 父模型唯一的决定权：决定子模型用哪个规格 -------------------------
     def decide_models(self, parent: Node) -> dict[str, str]:

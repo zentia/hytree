@@ -42,7 +42,8 @@ def _parse(raw: str) -> dict | None:
 
 
 def run(goal: str, model: str, scope: list[str] | None = None,
-        max_steps: int = 6, verbose: bool = False) -> tuple[str, list[str]]:
+        max_steps: int = 6, verbose: bool = False,
+        clearer: str = "") -> tuple[str, list[str]]:
     """执行一个目标，返回 (最终结论, 工具轨迹)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
@@ -52,6 +53,9 @@ def run(goal: str, model: str, scope: list[str] | None = None,
     history = [f"目标：{goal}"]
     if scope:
         history.append(f"边界：{scope}")
+    if clearer:
+        # 父模型反哺的建议；父无强制力，采纳权在子模型
+        history.append(f"父模型建议的更明确目标表述（仅供参考，采纳权在你）：{clearer}")
     trace: list[str] = []
 
     for step in range(1, max_steps + 1):

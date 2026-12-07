@@ -23,6 +23,8 @@ USAGE = """用法：
   python -u agent.py runs                  # 查看生长 run 与决策轨迹
   python -u agent.py models                # 查看角色 → 模型分层与父模型的实际指派
   python -u agent.py assign                # 让所有父模型行使决定权，指派子模型规格
+  python -u agent.py abstract              # 父模型重新抽象子树并反哺更明确的目标
+  python -u agent.py refine                 # 子模型自行决定是否采纳父的反哺建议
   python -u agent.py exec [node_id]        # 执行待办目标（不指定则执行全部叶子）
   python -u agent.py results               # 查看执行结果与量化建议
   python -u agent.py tools                 # 查看子模型可用工具
@@ -112,6 +114,8 @@ def cmd_results():
             if gid.startswith("_") or g.status == "pending":
                 continue
             print(f"[{g.status}] {gid}@{nid} 目标={g.intent}")
+            if g.clearer:
+                print(f"  父模型反哺建议：{g.clearer}")
             if g.success_criteria:
                 print("  父模型量化建议：")
                 for c in g.success_criteria:
@@ -165,6 +169,19 @@ def main():
         cmd_models()
     elif cmd == "assign":
         cmd_assign()
+    elif cmd == "abstract":
+        tree = load()
+        for n in list(tree.nodes.values()):
+            if n.children:
+                a = tree.reabstract(n)
+                if a:
+                    print(f"父 {n.node_id} 归类={a.category} 反哺 {len(a.clearer_goals)} 条")
+        save(tree)
+    elif cmd == "refine":
+        tree = load()
+        for line in executor.refine_all(tree):
+            print(line)
+        save(tree)
     elif cmd == "exec":
         cmd_exec(args[1] if len(args) >= 2 else None)
     elif cmd == "results":

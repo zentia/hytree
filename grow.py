@@ -61,7 +61,9 @@ def _render(lines: list[str], node, depth: int):
     if abs_ and abs_.commonalities:
         common = " 共性=" + "；".join(str(c) for c in abs_.commonalities)[:120]
     spec = f" 规格={node.model}" if node.model else ""
-    lines.append(f"{pad}[{role}] {node.node_id}{spec} 目标={goals}{category}{common}")
+    clearer = [g.clearer for g in node.goals.values() if g.clearer]
+    refined = f" 反哺建议={clearer}" if clearer else ""
+    lines.append(f"{pad}[{role}] {node.node_id}{spec} 目标={goals}{category}{common}{refined}")
     for c in node.children:
         _render(lines, c, depth + 1)
 

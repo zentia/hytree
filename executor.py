@@ -27,7 +27,7 @@ def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str]]:
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
     """
-    return runtime.run(goal.intent, node.model, goal.scope)
+    return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
@@ -102,6 +102,47 @@ def reject(tree: Tree, gid: str) -> bool:
                 g.result = ""
                 return True
     return False
+
+
+def refine_goal(node: Node, goal: Goal) -> tuple[bool, str]:
+    """子模型自己决定是否采纳父模型的反哺建议，并改写自己的目标。
+
+    父无强制力、只有建议权；采纳权在子模型手里。返回 (是否改写, 原因/新目标)。
+    """
+    if not goal.clearer:
+        return False, "父模型未提供反哺建议"
+    client = child_client(node.model)
+    system = (
+        "你是子模型，对自己的目标负责。父模型给了一条'更明确的目标表述'建议，"
+        "但父模型无强制力，采纳权完全在你。若建议确实让目标更清晰且不改变你的职责本质，"
+        "采纳它；否则保留原目标。只输出 JSON："
+        '{"adopt":true|false,"intent":"最终采用的目标表述","reason":"简短理由"}'
+    )
+    user = f"原目标：{goal.intent}\n父模型建议：{goal.clearer}"
+    import json
+    try:
+        data = json.loads(client.chat(system, user))
+    except (ValueError, json.JSONDecodeError):
+        return False, "子模型未给出可解析的判断，保留原目标"
+    if data.get("adopt") and data.get("intent"):
+        new_intent = data["intent"]
+        if new_intent != goal.intent:
+            goal.intent = new_intent
+            return True, f"采纳：{new_intent}（{data.get('reason','')}）"
+    return False, f"未采纳：{data.get('reason', '子模型判断无需改写')}"
+
+
+def refine_all(tree: Tree) -> list[str]:
+    log = []
+    for nid, node in tree.nodes.items():
+        if node.children:
+            continue
+        for gid, g in node.goals.items():
+            if gid.startswith("_") or not g.clearer:
+                continue
+            changed, msg = refine_goal(node, g)
+            log.append(f"{gid}@{nid}: {msg}")
+    return log
 
 
 def pending_goals(tree: Tree) -> list[tuple[str, str, str, str]]:

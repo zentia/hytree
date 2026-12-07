@@ -40,6 +40,7 @@ class Goal:
     origin: str = "requester"   # 谁发起的：requester / model / parent
     status: str = "pending"     # pending / executed / accepted / rejected
     result: str = ""            # 子模型执行产出的结果
+    clearer: str = ""           # 父模型反哺的"更明确目标表述"（建议，非强制）
 
 
 # ---------------------------------------------------------------------------
