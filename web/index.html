@@ -26,6 +26,7 @@
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
   button.ok { color: var(--ok); } button.warn { color: var(--warn); }
+  button.del { color: var(--err); }
   main { padding: 20px 24px; max-width: 1500px; margin: 0 auto; }
   .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
   .card { background: var(--panel); border: 1px solid var(--line);
@@ -106,6 +107,10 @@
         <div id="tree"></div>
       </section>
       <section>
+        <h2>全部目标 <span class="count" id="goals-count"></span></h2>
+        <ul class="items" id="goals"></ul>
+      </section>
+      <section>
         <h2>最近日志</h2>
         <table class="log"><tbody id="log"></tbody></table>
       </section>
@@ -152,8 +157,10 @@ function nodeHtml(n, root) {
 function itemHtml(it, kind) {
   const btns = kind === "waiting"
     ? `<button class="ok" onclick="verdict('${esc(it.gid)}','accept',this)">通过</button>
-       <button class="warn" onclick="verdict('${esc(it.gid)}','reject',this)">拒绝</button>`
-    : `<button onclick="verdict('${esc(it.gid)}','retry',this)">重试</button>`;
+       <button class="warn" onclick="verdict('${esc(it.gid)}','reject',this)">拒绝</button>
+       <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`
+    : `<button onclick="verdict('${esc(it.gid)}','retry',this)">重试</button>
+       <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`;
   return `<li><div class="item-top"><div class="txt">
       <div class="intent">${esc(it.intent)}</div>
       <div class="meta">${esc(it.gid)} · ${esc(it.nid)}${it.criteria ? " · 量化建议 " + it.criteria + " 条" : ""}</div>
@@ -163,8 +170,8 @@ function itemHtml(it, kind) {
 
 async function refresh() {
   try {
-    const [o, r, l] = await Promise.all([
-      api("/api/overview"), api("/api/results"), api("/log")
+    const [o, r, l, gs] = await Promise.all([
+      api("/api/overview"), api("/api/results"), api("/log"), api("/api/goals")
     ]);
     const c = o.counts, b = o.budget;
     $("c-nodes").textContent = `${c.nodes} / ${c.parents}`;
@@ -187,6 +194,14 @@ async function refresh() {
       : `<div class="empty">没有待验收项（已验收 ${r.accepted} 项）</div>`;
     $("failed").innerHTML = r.failed.length ? r.failed.map(i => itemHtml(i,"failed")).join("")
       : '<div class="empty">无执行失败项</div>';
+    const gl = gs.goals || [];
+    $("goals-count").textContent = gl.length;
+    $("goals").innerHTML = gl.length ? gl.map(x =>
+      `<li><div class="item-top"><div class="txt">
+        <div class="intent">${esc(x.intent)}</div>
+        <div class="meta">${esc(x.gid)} · ${esc(x.nid)}<span class="st ${esc(x.status)}">${esc(x.status)}</span></div>
+       </div><div class="actions"><button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
+       </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
     $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
       `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
        <td>${esc(x.msg)}</td></tr>`).join("");
@@ -207,6 +222,13 @@ async function addGoal() {
 async function verdict(gid, action, btn) {
   btn.disabled = true;
   await api("/api/verdict", {gid, action});
+  refresh();
+}
+
+async function delGoal(gid, btn) {
+  if (!confirm("确认删除目标 " + gid + " ？此操作不可撤销。")) return;
+  btn.disabled = true;
+  await api("/api/delete", {gid});
   refresh();
 }
 
