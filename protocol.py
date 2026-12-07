@@ -38,6 +38,8 @@ class Goal:
     scope: list[str] = field(default_factory=list)   # 边界（需求者给的硬边界）
     success_criteria: list[str] = field(default_factory=list)  # 可量化建议（由父提供，非硬性）
     origin: str = "requester"   # 谁发起的：requester / model / parent
+    status: str = "pending"     # pending / executed / accepted / rejected
+    result: str = ""            # 子模型执行产出的结果
 
 
 # ---------------------------------------------------------------------------

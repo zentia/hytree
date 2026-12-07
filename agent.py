@@ -13,6 +13,7 @@ from protocol import Goal
 from store import load, save, mutate, list_runs, get_run_history
 from grow import grow, render_state
 from hunyuan import abstract_client, child_client
+import executor
 
 USAGE = """用法：
   python -u agent.py add "目标描述"        # 需求者投喂一个新目标
@@ -21,6 +22,10 @@ USAGE = """用法：
   python -u agent.py runs                  # 查看生长 run 与决策轨迹
   python -u agent.py models                # 查看角色 → 模型分层与父模型的实际指派
   python -u agent.py assign                # 让所有父模型行使决定权，指派子模型规格
+  python -u agent.py exec [node_id]        # 执行待办目标（不指定则执行全部叶子）
+  python -u agent.py results               # 查看执行结果与量化建议
+  python -u agent.py accept <goal_id>      # 发起方验收通过
+  python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
   python -u agent.py reset                 # 清空树
 """
 
@@ -82,6 +87,46 @@ def cmd_models():
         print("  （尚无指派；父模型在催生/重排/收编时行使决定权）")
 
 
+def cmd_exec(node_id=None):
+    tree = load()
+    before = executor.pending_goals(tree)
+    if not before:
+        print("没有待执行目标")
+        return
+    print(f"待执行 {len(before)} 个目标：")
+    for gid, nid, intent, spec in before:
+        print(f"  {gid}@{nid} [{spec}] {intent}")
+    print("\n--- 执行中 ---")
+    done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
+    save(tree)
+    for gid, preview in done.items():
+        print(f"  {gid}: {preview}...")
+
+
+def cmd_results():
+    tree = load()
+    for nid, node in tree.nodes.items():
+        for gid, g in node.goals.items():
+            if gid.startswith("_") or g.status == "pending":
+                continue
+            print(f"[{g.status}] {gid}@{nid} 目标={g.intent}")
+            if g.success_criteria:
+                print("  父模型量化建议：")
+                for c in g.success_criteria:
+                    print(f"    - {c}")
+            print(f"  产出：{g.result[:300]}")
+            print()
+
+
+def cmd_verdict(gid, accept_flag):
+    tree = load()
+    fn = executor.accept if accept_flag else executor.reject
+    ok = fn(tree, gid)
+    save(tree)
+    verb = "验收通过" if accept_flag else "验收拒绝（回到 pending）"
+    print(f"{gid} {verb}" if ok else f"{gid} 状态不允许该操作（需为 executed）")
+
+
 def cmd_assign():
     tree = load()
     parents = [n for n in tree.nodes.values() if n.children]
@@ -118,6 +163,14 @@ def main():
         cmd_models()
     elif cmd == "assign":
         cmd_assign()
+    elif cmd == "exec":
+        cmd_exec(args[1] if len(args) >= 2 else None)
+    elif cmd == "results":
+        cmd_results()
+    elif cmd == "accept" and len(args) >= 2:
+        cmd_verdict(args[1], True)
+    elif cmd == "reject" and len(args) >= 2:
+        cmd_verdict(args[1], False)
     elif cmd == "reset":
         cmd_reset()
     else:

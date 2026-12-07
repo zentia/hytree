@@ -153,7 +153,7 @@ class Tree:
             for gid, g in c.goals.items():
                 if gid.startswith("_"):
                     continue
-                all_goals.append({"node": c.node_id, "id": gid, "intent": g.intent})
+                all_goals.append({"node": c.node_id, "id": gid, "goal": g})
 
         system = (
             "你是模型树中的父模型，负责能力重排。"
@@ -164,7 +164,7 @@ class Tree:
             "只输出 JSON，格式为："
             '{"assignments":{"目标id":"子模型名"}}'
         )
-        user = "目标列表：\n" + "\n".join(f"{g['id']}@{g['node']}: {g['intent']}" for g in all_goals)
+        user = "目标列表：\n" + "\n".join(f"{g['id']}@{g['node']}: {g['goal'].intent}" for g in all_goals)
         raw = self.client.chat(system, user)
         try:
             data = json.loads(raw)
@@ -182,8 +182,9 @@ class Tree:
             target = assignments.get(g["id"], g["node"])
             if target not in self.nodes:
                 target = g["node"]
-            self.nodes[target].goals[g["id"]] = Goal(id=g["id"], intent=g["intent"], origin="model")
-            result[target].append(g["intent"])
+            # 迁移原 Goal 对象，保留执行结果与验收状态
+            self.nodes[target].goals[g["id"]] = g["goal"]
+            result[target].append(g["goal"].intent)
         # 目标重心变了 → 父重新行使决定权
         self.decide_models(parent)
         return result

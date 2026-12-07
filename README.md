@@ -62,6 +62,18 @@ python -u agent.py reset                      # 清空
 
 P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 失败重试）。
 
+## 执行体与验收闭环（P2）
+
+```
+需求者 add → 父模型归类/指派规格 → 子模型用被指派规格执行目标 → 父模型提供量化建议 → 发起方验收
+```
+
+- **子模型执行**：`exec` 用 `child_client(node.model)` 执行叶子上所有 pending 目标，真正消费父模型唯一的决定权。产出与状态持久化。
+- **父模型量化建议**：执行后父模型给出"如何判断达标"的可量化建议（`success_criteria`）——可量化是一种抽象能力，只是建议，非硬性指标。
+- **发起方验收**：`accept` 通过；`reject` 让目标回到 pending，可被重新执行。`results` 查看结果、建议与状态。
+
+当前执行体是**文本产出型**（子模型直接给出具体产出），尚未接入工具调用；有工具需求时再扩展 `executor.execute_goal`。
+
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
 
 ## 自主生长引擎（B）
@@ -101,6 +113,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `grow.py` | 自主生长引擎（B）：模型驱动多轮，直到自主 stop |
 | `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
 | `agent.py` | CLI：add / grow / show / runs / reset |
+| `executor.py` | 执行体：子模型按指派规格执行目标 + 父模型量化建议 + 验收状态 |
 | `verify_p0.py` | P0 三项验收脚本 |
 | `main.py` | 早期固定流程演示（参考用） |
 
