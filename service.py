@@ -196,7 +196,8 @@ def main():
     threading.Thread(target=_scheduler, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"hytree 常驻服务 http://{HOST}:{PORT}  调度间隔={INTERVAL}s", flush=True)
-    print("接口: GET /status /tree /log /runs  POST /add /step /pause /resume /shutdown", flush=True)
+    print("接口: GET /status /tree /log /runs /budget  POST /add /step /pause /resume /shutdown",
+          flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
