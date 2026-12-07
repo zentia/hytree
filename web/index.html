@@ -74,6 +74,8 @@
   table.log td:first-child { color: var(--muted); white-space: nowrap; width: 130px; }
   table.log td:nth-child(2) { color: var(--accent); white-space: nowrap; width: 90px; }
   .empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+  #exec-hint { color: var(--accent); }
+  #exec-hint.done { color: var(--ok); } #exec-hint.err { color: var(--err); }
 </style>
 </head>
 <body>
@@ -100,6 +102,7 @@
       <button class="primary" onclick="addGoal()">投喂</button>
     </div>
     <div class="hint" id="feed-hint">事件入队，由下一个决策步统一消费落库。</div>
+    <div class="hint" id="exec-hint"></div>
   </section>
 
   <div class="grid">
@@ -174,6 +177,7 @@ function itemHtml(it, kind) {
 }
 
 async function refresh() {
+  if (_executing) return;   // 执行期间暂停轮询，避免把"执行中"按钮冲掉
   try {
     const [o, r, l, gs] = await Promise.all([
       api("/api/overview"), api("/api/results"), api("/log"), api("/api/goals")
@@ -232,20 +236,41 @@ async function verdict(gid, action, btn) {
   refresh();
 }
 
-async function execGoal(nid, btn) {
-  btn.disabled = true;
-  const old = btn.textContent; btn.textContent = "执行中…";
-  try { await api("/api/exec", {node: nid}); } finally {
-    btn.textContent = old; btn.disabled = false; refresh();
+let _executing = false;
+
+async function runExec(body, label) {
+  if (_executing) return;
+  _executing = true;
+  const hint = $("exec-hint");
+  hint.className = "hint";
+  hint.textContent = `正在执行 ${label} …（工具循环最多 6 轮，可能耗时数分钟，请勿关闭页面）`;
+  document.querySelectorAll("button").forEach(b => {
+    if (b.textContent === "执行" || b.id === "exec-all") b.disabled = true;
+  });
+  let r;
+  try {
+    r = await api("/api/exec", body);
+    hint.className = "hint done";
+    hint.textContent = r.count
+      ? `已执行 ${r.count} 个目标：${Object.keys(r.done || {}).join(", ")}。结果请查看「待验收」或「执行失败」区。`
+      : "没有可执行的 pending 目标（目标已执行过或被删除）";
+  } catch (e) {
+    hint.className = "hint err";
+    hint.textContent = "执行请求失败：" + e;
+  } finally {
+    _executing = false;
+    refresh();
   }
 }
 
-async function execAll(btn) {
-  btn.disabled = true;
+function execGoal(nid, btn) {
   const old = btn.textContent; btn.textContent = "执行中…";
-  try { await api("/api/exec", {}); } finally {
-    btn.textContent = old; btn.disabled = false; refresh();
-  }
+  runExec({node: nid}, nid).finally(() => { btn.textContent = old; });
+}
+
+function execAll(btn) {
+  const old = btn.textContent; btn.textContent = "执行中…";
+  runExec({}, "全部待办").finally(() => { btn.textContent = old; });
 }
 
 async function delGoal(gid, btn) {
