@@ -1,3 +1,4 @@
 .env
+tree.json
 __pycache__/
 *.pyc

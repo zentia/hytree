@@ -73,7 +73,12 @@ class Tree:
         return leaf
 
     def discover_commonality(self, leaf_a: str, leaf_b: str) -> Optional[Node]:
+        if leaf_a not in self.nodes or leaf_b not in self.nodes or leaf_a == leaf_b:
+            return None
         a, b = self.nodes[leaf_a], self.nodes[leaf_b]
+        # 只有游离根节点才能被合并出新父（自底向上生长）。
+        if a.parent is not None or b.parent is not None:
+            return None
         intents = [g.intent for g in a.goals.values()] + [g.intent for g in b.goals.values()]
         abstraction = self.abstractor.abstract(intents)
 
@@ -155,6 +160,9 @@ class Tree:
         """子吸附到新父。兼容性由【被吸附方】(new_parent) 用大模型裁决。"""
         if new_parent.layer <= child.layer:
             return False
+        # 幂等：已经是该父的子节点，不重复吸附、不重复裁决
+        if child.parent is new_parent:
+            return True
         system = (
             "你是模型树中的一个父模型。有一个子模型要吸附到你这里。"
             "请判断你是否接纳它（兼容性由你裁决）。只输出一个字：接受 或 拒绝。"
@@ -163,8 +171,12 @@ class Tree:
         verdict = self.client.chat(system, user).strip()
         if "拒绝" in verdict:
             return False
+        # 从旧父的 children 中摘除（若曾挂过），避免重复
+        if child.parent is not None and child in child.parent.children:
+            child.parent.children.remove(child)
         child.parent = new_parent
-        new_parent.children.append(child)
+        if child not in new_parent.children:
+            new_parent.children.append(child)
         return True
 
     def render(self) -> str:
