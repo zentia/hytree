@@ -70,6 +70,7 @@ python -u agent.py reset                      # 清空
 #              POST /add {"intent":"..."} /api/verdict /api/delete /api/exec /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
+#      HYTREE_MAX_STEPS=6（单个目标的工具轮数上限）
 ```
 
 - **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 SQLite（`hytree.db`，已 gitignore），首次运行自动从旧 `tree.json` 迁移。默认 DELETE journal 模式，`HYTREE_WAL=1` 可开启 WAL（规模化时再用）。
@@ -121,6 +122,8 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
 
 **删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide._merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
+
+**执行体平台提示与步数**：`runtime.SYSTEM_TEMPLATE` 明确告知子模型当前是 Windows / `cmd.exe`（`&`/`&&`、`dir`/`type`/`cd /d`，禁用 `pwd`/`uname`/`ls -la`/`head`/`tail`/`wc`/分号）、workspace 路径、可用绝对路径访问其它盘，并要求直接围绕目标取数。`HYTREE_MAX_STEPS`（默认 6）可按需调大；注意每步重发完整 history，prompt 长度 O(k)，累计 token 成本 **O(N²)**，不宜设过大。
 
 **立即执行**：Web 的「执行」/「执行全部待办」按钮、REPL 的 `e <序号>` / `e all`、HTTP `POST /api/exec {"node":"..."}`，都走 `web.execute`——与决策步共用 `_lock`，执行完 `merge_external_changes(tree, protected=本次执行的 gid)` 再落库，避免把刚产出的状态回退成库里的旧状态。执行耗时可能较长，前端按钮会显示"执行中…"。
 

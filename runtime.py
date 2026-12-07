@@ -12,8 +12,11 @@ max_steps / 超时属于基础设施层的熔断，不参与树的生长逻辑�
 from __future__ import annotations
 
 import json
+import os
 from hunyuan import child_client
 import tools
+
+MAX_STEPS = int(os.environ.get("HYTREE_MAX_STEPS", "6"))
 
 
 SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身、发挥最大能力、对结果负责。
@@ -26,9 +29,17 @@ SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身�
 需要调用工具时：{{"action":"call","tool":"工具名","args":{{...}}}}
 可以直接给出最终结论时：{{"action":"final","content":"最终答案"}}
 
+【运行环境】
+- 操作系统 Windows；run_command 走 cmd.exe，不是 bash 也不是 PowerShell。
+- 只能用 cmd 语法：用 & 或 && 连接命令，用 dir / type / cd /d；
+  不要用 pwd、uname、ls -la、head、tail、wc，也不要用分号连接。
+- 当前工作目录是 workspace（{workspace}）；可用绝对路径访问其它盘，如 cd /d E:\\OSGame。
+- 命令或参数里含 & 或空格时要用双引号包裹。
+
 规则：
 - 需要真实数据/执行结果时，必须调用工具，不要编造。
 - 每次只调用一个工具；工具结果会回填给你，再决定下一步。
+- 直接围绕目标取数，不要探索无关文件；工具轮数有限（{max_steps} 轮）。
 - 最终答案应具体、完整、可执行。"""
 
 
@@ -42,14 +53,16 @@ def _parse(raw: str) -> dict | None:
 
 
 def run(goal: str, model: str, scope: list[str] | None = None,
-        max_steps: int = 6, verbose: bool = False,
+        max_steps: int = MAX_STEPS, verbose: bool = False,
         clearer: str = "") -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
     """
     client = child_client(model)
-    system = SYSTEM_TEMPLATE.format(tools=tools.describe())
+    system = SYSTEM_TEMPLATE.format(tools=tools.describe(),
+                                   workspace=str(tools.workspace()),
+                                   max_steps=max_steps)
     history = [f"目标：{goal}"]
     if scope:
         history.append(f"边界：{scope}")
