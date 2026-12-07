@@ -48,7 +48,8 @@ def _ensure_schema(conn: sqlite3.Connection):
             node_id TEXT PRIMARY KEY,
             layer   INTEGER NOT NULL,
             goals   TEXT NOT NULL,
-            data    TEXT NOT NULL
+            data    TEXT NOT NULL,
+            model   TEXT
         );
         CREATE TABLE IF NOT EXISTS edges (
             parent_id TEXT NOT NULL,
@@ -73,6 +74,11 @@ def _ensure_schema(conn: sqlite3.Connection):
             PRIMARY KEY (run_id, tick)
         );
     """)
+    # 兼容已有库：缺 model 列时补上
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(nodes)")}
+    if "model" not in cols:
+        conn.execute("ALTER TABLE nodes ADD COLUMN model TEXT")
+        conn.commit()
 
 
 # --- 序列化 ---------------------------------------------------------------
@@ -97,15 +103,15 @@ def _node_rows(tree: Tree):
             elif isinstance(v, (str, int, float, bool, list, dict, type(None))):
                 data[k] = v
         edges = [c.node_id for c in n.children]
-        yield nid, n.layer, json.dumps(goals, ensure_ascii=False), json.dumps(data, ensure_ascii=False), edges
+        yield nid, n.layer, json.dumps(goals, ensure_ascii=False), json.dumps(data, ensure_ascii=False), n.model, edges
 
 
 def _save_to_conn(conn: sqlite3.Connection, tree: Tree):
     conn.execute("DELETE FROM edges")
     conn.execute("DELETE FROM roots")
     conn.execute("DELETE FROM nodes")
-    for nid, layer, goals, data, edges in _node_rows(tree):
-        conn.execute("INSERT INTO nodes VALUES (?,?,?,?)", (nid, layer, goals, data))
+    for nid, layer, goals, data, model, edges in _node_rows(tree):
+        conn.execute("INSERT INTO nodes VALUES (?,?,?,?,?)", (nid, layer, goals, data, model))
         for cid in dict.fromkeys(edges):  # 去重
             conn.execute("INSERT OR IGNORE INTO edges VALUES (?,?)", (nid, cid))
     for r in dict.fromkeys(r.node_id for r in tree.roots):
@@ -114,9 +120,10 @@ def _save_to_conn(conn: sqlite3.Connection, tree: Tree):
 
 def _load_from_conn(conn: sqlite3.Connection) -> Tree:
     tree = Tree()
-    rows = conn.execute("SELECT node_id, layer, goals, data FROM nodes").fetchall()
-    for nid, layer, goals_json, data_json in rows:
+    rows = conn.execute("SELECT node_id, layer, goals, data, model FROM nodes").fetchall()
+    for nid, layer, goals_json, data_json, model in rows:
         node = Node(nid, layer=layer)
+        node.model = model
         for gid, g in json.loads(goals_json).items():
             node.goals[gid] = Goal(
                 id=g.get("id", gid), intent=g.get("intent", ""),
@@ -194,8 +201,8 @@ def _migrate_if_needed(conn: sqlite3.Connection):
     for nid, nd in nodes_data.items():
         goals = json.dumps(nd.get("goals", {}), ensure_ascii=False)
         data = json.dumps(nd.get("data", {}), ensure_ascii=False)
-        conn.execute("INSERT OR REPLACE INTO nodes VALUES (?,?,?,?)",
-                     (nid, nd.get("layer", 0), goals, data))
+        conn.execute("INSERT OR REPLACE INTO nodes (node_id,layer,goals,data,model) VALUES (?,?,?,?,?)",
+                     (nid, nd.get("layer", 0), goals, data, nd.get("model")))
         for cid in dict.fromkeys(nd.get("children", [])):
             conn.execute("INSERT OR IGNORE INTO edges VALUES (?,?)", (nid, cid))
     for r in payload.get("roots", []):

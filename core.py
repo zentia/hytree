@@ -98,7 +98,48 @@ class Tree:
 
         parent.goals = {"_common": Goal(id=abstraction.category, intent=abstraction.category)}
         self.roots.append(parent)
+        # 父模型诞生即行使其唯一决定权：为子模型指派规格
+        self.decide_models(parent)
         return parent
+
+    # --- 父模型唯一的决定权：决定子模型用哪个规格 -------------------------
+    def decide_models(self, parent: Node) -> dict[str, str]:
+        """父模型依据子模型承接目标的本质，决定每个子模型用 hy4 还是 hy4-flash。
+
+        这是父模型【唯一】享有的决定权：不下命令、不强制约束、不干预执行，
+        只决定"由哪个规格的子模型承接该目标"。符合"父永远不信任子模型"——
+        它自己读目标本质做判断，不采信子模型的自述。
+        """
+        if parent is None or not parent.children:
+            return {}
+        from hunyuan import HY_ABSTRACT_MODEL, HY_CHILD_MODEL
+        children = parent.children
+        lines = []
+        for c in children:
+            intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
+            lines.append(f"{c.node_id}: {intents}")
+        system = (
+            "你是模型树中的父模型。你拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
+            f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
+            f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
+            "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断。\n"
+            "只输出 JSON，格式："
+            '{"assignments":{"子模型名":"模型规格"}}'
+        )
+        user = "子模型与其目标：\n" + "\n".join(lines)
+        raw = self.client.chat(system, user)
+        try:
+            assignments = json.loads(raw).get("assignments", {})
+        except json.JSONDecodeError:
+            assignments = {}
+        result = {}
+        for c in children:
+            spec = assignments.get(c.node_id)
+            if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
+                spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
+            c.model = spec
+            result[c.node_id] = spec
+        return result
 
     # --- 能力重排（由大模型判断重心） -------------------------------------
     def rebalance(self, parent: Node) -> dict[str, list[str]]:
@@ -143,6 +184,8 @@ class Tree:
                 target = g["node"]
             self.nodes[target].goals[g["id"]] = Goal(id=g["id"], intent=g["intent"], origin="model")
             result[target].append(g["intent"])
+        # 目标重心变了 → 父重新行使决定权
+        self.decide_models(parent)
         return result
 
     # --- 断裂可存活 / 吸附（兼容性由被吸附方裁决） ------------------------
@@ -179,6 +222,8 @@ class Tree:
         child.parent = new_parent
         if child not in new_parent.children:
             new_parent.children.append(child)
+        # 收编新子 → 父重新行使决定权
+        self.decide_models(new_parent)
         return True
 
     def render(self) -> str:

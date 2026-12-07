@@ -19,7 +19,8 @@ USAGE = """用法：
   python -u agent.py grow [max_ticks]      # 让树自主生长（默认 12 轮，支持断点续跑）
   python -u agent.py show                  # 查看当前树
   python -u agent.py runs                  # 查看生长 run 与决策轨迹
-  python -u agent.py models                # 查看角色 → 模型分层
+  python -u agent.py models                # 查看角色 → 模型分层与父模型的实际指派
+  python -u agent.py assign                # 让所有父模型行使决定权，指派子模型规格
   python -u agent.py reset                 # 清空树
 """
 
@@ -72,6 +73,25 @@ def cmd_models():
     print(f"  父模型/抽象层 (归类/抽共性/约束/调权/裁决/生长决策): {a.model}")
     print(f"  子模型/执行层 (聚焦事务本身，P2 执行体使用):        {c.model}")
     print(f"  端点: {a.base_url}")
+    print("\n父模型对各子模型的实际指派（唯一决定权）：")
+    tree = load()
+    assigned = [(n.node_id, n.model) for n in tree.nodes.values() if n.model]
+    for nid, spec in assigned:
+        print(f"  {nid} → {spec}")
+    if not assigned:
+        print("  （尚无指派；父模型在催生/重排/收编时行使决定权）")
+
+
+def cmd_assign():
+    tree = load()
+    parents = [n for n in tree.nodes.values() if n.children]
+    if not parents:
+        print("尚无父模型，无可指派的决定权")
+        return
+    for p in parents:
+        result = tree.decide_models(p)
+        print(f"父 {p.node_id} 指派：{result}")
+    save(tree)
 
 
 def cmd_reset():
@@ -96,6 +116,8 @@ def main():
         cmd_runs()
     elif cmd == "models":
         cmd_models()
+    elif cmd == "assign":
+        cmd_assign()
     elif cmd == "reset":
         cmd_reset()
     else:

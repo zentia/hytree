@@ -65,9 +65,12 @@ def abstract_client(**kwargs) -> "HunyuanClient":
     return HunyuanClient(model=_config("HY_ABSTRACT_MODEL", HY_ABSTRACT_MODEL), **kwargs)
 
 
-def child_client(**kwargs) -> "HunyuanClient":
-    """子模型/执行层客户端（hy4）。P2 接入执行体时使用。"""
-    return HunyuanClient(model=_config("HY_CHILD_MODEL", HY_CHILD_MODEL), **kwargs)
+def child_client(model: str | None = None, **kwargs) -> "HunyuanClient":
+    """按父模型指派的规格取子模型客户端；未指派时用配置默认（hy4）。
+
+    P2 执行体应传入 node.model，消费父模型唯一的决定权。
+    """
+    return HunyuanClient(model=model or _config("HY_CHILD_MODEL", HY_CHILD_MODEL), **kwargs)
 
 
 class HunyuanClient:

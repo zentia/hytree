@@ -60,7 +60,8 @@ def _render(lines: list[str], node, depth: int):
     common = ""
     if abs_ and abs_.commonalities:
         common = " 共性=" + "；".join(str(c) for c in abs_.commonalities)[:120]
-    lines.append(f"{pad}[{role}] {node.node_id} 目标={goals}{category}{common}")
+    spec = f" 规格={node.model}" if node.model else ""
+    lines.append(f"{pad}[{role}] {node.node_id}{spec} 目标={goals}{category}{common}")
     for c in node.children:
         _render(lines, c, depth + 1)
 

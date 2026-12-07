@@ -47,12 +47,13 @@ python -u agent.py add "移动端 卡死 排查"
 python -u agent.py grow 12                    # 让树自主生长（模型驱动，直到自己判断合理才停）
 python -u agent.py show                       # 查看当前树
 python -u agent.py runs                       # 查看生长 run 与决策轨迹
-python -u agent.py models                     # 查看角色 → 模型分层
+python -u agent.py models                     # 查看模型分层与父模型的实际指派
+python -u agent.py assign                     # 让所有父模型行使决定权，指派子模型规格
 python -u agent.py reset                      # 清空
 ```
 
 - **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 SQLite（`hytree.db`，已 gitignore），首次运行自动从旧 `tree.json` 迁移。默认 DELETE journal 模式，`HYTREE_WAL=1` 可开启 WAL（规模化时再用）。
-- **模型分层**：父模型/抽象层用 `hy4-flash`，子模型/执行层用 `hy4`（P2 执行体）。`python -u agent.py models` 查看映射，可用 `HY_ABSTRACT_MODEL` / `HY_CHILD_MODEL` 覆盖。
+- **模型分层**：父模型/抽象层用 `hy4-flash`；**子模型用哪个规格由目标决定，且这是父模型唯一的决定权**（`hy4` 完整能力 / `hy4-flash` 轻量）。父在催生、重排、收编时自动行使，`assign` 可对已有树补指派；`models` 查看实际指派。规格可用 `HY_ABSTRACT_MODEL` / `HY_CHILD_MODEL` 配置。
 - **自主生长**：`grow` 每轮把"树状态 + 生长目标 + 历史动作"交给模型，由模型决定下一步动作，直到它自己选 `stop`。不再由脚本固定流程驱动。
 - **韧性（P0）**：每个 tick 自动落库 + 记 `tick_log`；中断后复用同一 `run_id` 从上次 tick 续跑，历史动作一并恢复，不重复决策。
 - **并发安全（P0）**：`add` 走 `mutate()` 单事务读改存，多进程同时投喂不丢、不重复。

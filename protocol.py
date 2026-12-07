@@ -63,6 +63,9 @@ class Node:
         self.data: dict[str, Any] = {}      # 本节点的私有数据（只叶子完整持有）
         self.parent: Optional["Node"] = None
         self.children: list["Node"] = []
+        # 子模型的模型规格（hy4 / hy4-flash）。由父模型依据目标本质决定，
+        # 是父模型唯一享有的决定权；None = 尚未被父模型指派。
+        self.model: Optional[str] = None
 
     # 失真度：随层级递增。层级越高，抽象越深，失真越大。
     # 叶子(0)失真≈0；每升一层，失真增加。这决定了它"下命令"的资格。
