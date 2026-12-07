@@ -43,6 +43,7 @@ HY_MODEL=hy4
 ```bash
 cd I:/OSGame/hytree
 python -u agent.py start                      # 推荐：启动服务并进入交互式会话
+# 服务启动后浏览器打开 http://127.0.0.1:8765/ 即 Web 控制台
 python -u agent.py add "移动端 崩溃 排查"     # 需求者投喂目标
 python -u agent.py add "移动端 卡死 排查"
 python -u agent.py grow 12                    # 让树自主生长（模型驱动，直到自己判断合理才停）
@@ -62,8 +63,9 @@ python -u agent.py status                     # 查看常驻服务状态与指�
 python -u agent.py cache [clear]              # 查看归纳缓存条数 / 清空（P3）
 python -u agent.py reset                      # 清空
 
-# 常驻服务接口：GET /status /tree /log /runs /budget
-#              POST /add {"intent":"..."} /step /pause /resume /shutdown
+# 常驻服务接口：GET / (控制台) /status /tree /log /runs /budget
+#                     /api/overview /api/results
+#              POST /add {"intent":"..."} /api/verdict /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
 ```
@@ -105,6 +107,17 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
+
+## Web 控制台
+
+服务启动后访问 `http://127.0.0.1:8765/` 即可，与 REPL 共用同一服务，**两者可同时使用**。单页原生 JS/CSS、深色主题、无外部依赖（离线可用），8 秒自动刷新。
+
+- 顶部指标：节点/父、待办、待验收、执行失败、今日调用与异常线；状态徽章显示运行中/决策中/暂停/熔断
+- 投喂框：回车或点按钮投递事件
+- 左列：结构化模型树（嵌套渲染，含规格、归类、目标状态）+ 最近日志
+- 右列：待验收列表（通过/拒绝按钮）、执行失败列表（重试按钮）
+
+后端只做数据聚合：`web.py` 提供 `overview`/`results_payload`/`verdict`，`service.py` 托管 `web/index.html` 并暴露 `GET /api/overview`、`GET /api/results`、`POST /api/verdict`。不含任何决策逻辑。
 
 ## 交互式会话（推荐入口）
 
@@ -194,7 +207,8 @@ LLM 无状态，每步仍需完整上下文，所以这里是"紧凑全量视图
 | `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
 | `agent.py` | CLI：add / grow / show / runs / reset |
 | `executor.py` | 执行体：子模型按指派规格执行目标 + 父模型量化建议 + 验收状态 |
-| `repl.py` | 交互式会话（推荐入口，收敛到投喂/看结果/验收） |
+| `repl.py` | 交互式会话（收敛到投喂/看结果/验收） |
+| `web.py` / `web/index.html` | Web 控制台数据聚合 / 单页前端 |
 | `decide.py` | 单步自主决策引擎（P1，动作集覆盖整棵树自主运转） |
 | `service.py` | 常驻 HTTP 服务 + 调度线程 + 结构化指标 |
 | `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>hytree 控制台</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171c25; --panel2: #1d2430; --line: #2a3342;
+    --fg: #e6ebf2; --muted: #8c99ab; --accent: #6ea8fe; --ok: #4ade80;
+    --warn: #fbbf24; --err: #f87171; --chip: #25304a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 24px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 17px; margin: 0; letter-spacing: .5px; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 10px;
+    background: var(--chip); color: var(--muted); }
+  .badge.live { color: var(--ok); } .badge.halt { color: var(--err); }
+  header .spacer { flex: 1; }
+  button { font: inherit; cursor: pointer; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--fg);
+    padding: 6px 12px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  button.ok { color: var(--ok); } button.warn { color: var(--warn); }
+  main { padding: 20px 24px; max-width: 1500px; margin: 0 auto; }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px 14px; }
+  .card .k { font-size: 12px; color: var(--muted); }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  section > h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted);
+    font-weight: 600; letter-spacing: .4px; display: flex; align-items: center; gap: 8px; }
+  .count { background: var(--chip); border-radius: 8px; padding: 0 7px; font-size: 12px; color: var(--fg); }
+  .feed { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; background: var(--bg); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: inherit; }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .tree-node { border-left: 2px solid var(--line); padding-left: 12px; margin: 4px 0 4px 4px; }
+  .tree-node.root { border-left: none; padding-left: 0; }
+  .node-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .nid { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .role { font-size: 11px; color: var(--muted); }
+  .spec { font-size: 11px; color: var(--accent); }
+  .cat { font-size: 11px; color: var(--warn); }
+  .goal { font-size: 12px; color: var(--muted); margin-left: 20px; }
+  .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
+  .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
+  .st.failed { color: var(--err); } .st.pending { color: var(--muted); }
+  ul.items { list-style: none; padding: 0; margin: 0; }
+  ul.items li { border-top: 1px solid var(--line); padding: 10px 0; }
+  ul.items li:first-child { border-top: none; }
+  .item-top { display: flex; gap: 10px; align-items: flex-start; }
+  .item-top .txt { flex: 1; min-width: 0; }
+  .intent { font-size: 13px; word-break: break-all; }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .preview { font-size: 12px; color: var(--muted); margin-top: 6px;
+    background: var(--bg); border-radius: 5px; padding: 7px 9px;
+    max-height: 66px; overflow: hidden; }
+  .actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .actions button { padding: 4px 9px; font-size: 12px; }
+  table.log { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.log td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+  table.log td:first-child { color: var(--muted); white-space: nowrap; width: 130px; }
+  table.log td:nth-child(2) { color: var(--accent); white-space: nowrap; width: 90px; }
+  .empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>hytree</h1>
+  <span id="badge" class="badge">连接中</span>
+  <span class="spacer"></span>
+  <span id="updated" class="hint"></span>
+  <button onclick="refresh()">刷新</button>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="k">节点 / 父</div><div class="v" id="c-nodes">–</div></div>
+    <div class="card"><div class="k">待办</div><div class="v" id="c-pending">–</div></div>
+    <div class="card"><div class="k">待验收</div><div class="v" id="c-executed">–</div></div>
+    <div class="card"><div class="k">执行失败</div><div class="v" id="c-failed">–</div></div>
+    <div class="card"><div class="k">今日调用 / 异常线</div><div class="v" id="c-budget">–</div></div>
+  </div>
+
+  <section>
+    <h2>投喂目标</h2>
+    <div class="feed">
+      <input type="text" id="intent" placeholder="输入自然语言目标，回车投喂" />
+      <button class="primary" onclick="addGoal()">投喂</button>
+    </div>
+    <div class="hint" id="feed-hint">事件入队，由下一个决策步统一消费落库。</div>
+  </section>
+
+  <div class="grid">
+    <div>
+      <section>
+        <h2>模型树 <span class="count" id="tree-count"></span></h2>
+        <div id="tree"></div>
+      </section>
+      <section>
+        <h2>最近日志</h2>
+        <table class="log"><tbody id="log"></tbody></table>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>待验收 <span class="count" id="wait-count"></span></h2>
+        <ul class="items" id="waiting"></ul>
+      </section>
+      <section>
+        <h2>执行失败 <span class="count" id="fail-count"></span></h2>
+        <ul class="items" id="failed"></ul>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, body) {
+  const opt = body ? {method:"POST", headers:{"Content-Type":"application/json"},
+                     body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+function nodeHtml(n, root) {
+  const isParent = n.children && n.children.length;
+  let h = `<div class="tree-node ${root ? "root" : ""}">`;
+  h += `<div class="node-head"><span class="nid">${esc(n.id)}</span>`;
+  h += `<span class="role">${isParent ? "父" : "子"}</span>`;
+  if (!isParent && n.model) h += `<span class="spec">${esc(n.model)}</span>`;
+  if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
+  h += `</div>`;
+  (n.goals || []).forEach(g => {
+    h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;
+  });
+  (n.children || []).forEach(c => { h += nodeHtml(c, false); });
+  return h + "</div>";
+}
+
+function itemHtml(it, kind) {
+  const btns = kind === "waiting"
+    ? `<button class="ok" onclick="verdict('${esc(it.gid)}','accept',this)">通过</button>
+       <button class="warn" onclick="verdict('${esc(it.gid)}','reject',this)">拒绝</button>`
+    : `<button onclick="verdict('${esc(it.gid)}','retry',this)">重试</button>`;
+  return `<li><div class="item-top"><div class="txt">
+      <div class="intent">${esc(it.intent)}</div>
+      <div class="meta">${esc(it.gid)} · ${esc(it.nid)}${it.criteria ? " · 量化建议 " + it.criteria + " 条" : ""}</div>
+      <div class="preview">${esc(it.preview)}</div></div>
+      <div class="actions">${btns}</div></div></li>`;
+}
+
+async function refresh() {
+  try {
+    const [o, r, l] = await Promise.all([
+      api("/api/overview"), api("/api/results"), api("/log")
+    ]);
+    const c = o.counts, b = o.budget;
+    $("c-nodes").textContent = `${c.nodes} / ${c.parents}`;
+    $("c-pending").textContent = c.pending;
+    $("c-executed").textContent = c.executed;
+    $("c-failed").textContent = c.failed;
+    $("c-budget").textContent = `${b.today} / ${b.limit}`;
+    const badge = $("badge");
+    badge.textContent = b.halted ? "异常线已触发" : (o.paused ? "已暂停" :
+      (o.busy ? "决策中" : "运行中"));
+    badge.className = "badge " + (b.halted ? "halt" : "live");
+    $("updated").textContent = "更新于 " + new Date().toLocaleTimeString();
+    $("feed-hint").textContent = `事件入队，由下一个决策步消费。待消费 ${o.pending_events} 条 · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
+    $("tree-count").textContent = c.nodes;
+    $("tree").innerHTML = o.tree.length ? o.tree.map(n => nodeHtml(n, true)).join("")
+      : '<div class="empty">空树</div>';
+    $("wait-count").textContent = r.waiting.length;
+    $("fail-count").textContent = r.failed.length;
+    $("waiting").innerHTML = r.waiting.length ? r.waiting.map(i => itemHtml(i,"waiting")).join("")
+      : `<div class="empty">没有待验收项（已验收 ${r.accepted} 项）</div>`;
+    $("failed").innerHTML = r.failed.length ? r.failed.map(i => itemHtml(i,"failed")).join("")
+      : '<div class="empty">无执行失败项</div>';
+    $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
+      `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
+       <td>${esc(x.msg)}</td></tr>`).join("");
+  } catch (e) {
+    $("badge").textContent = "服务不可达"; $("badge").className = "badge halt";
+  }
+}
+
+async function addGoal() {
+  const el = $("intent"), v = el.value.trim();
+  if (!v) return;
+  el.value = "";
+  const r = await api("/add", {intent: v});
+  $("feed-hint").textContent = r.ok ? `已投喂（队列 ${r.queued} 条）：${v}` : "投喂失败";
+  setTimeout(refresh, 600);
+}
+
+async function verdict(gid, action, btn) {
+  btn.disabled = true;
+  await api("/api/verdict", {gid, action});
+  refresh();
+}
+
+$("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });
+refresh();
+setInterval(refresh, 8000);
+</script>
+</body>
+</html>

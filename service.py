@@ -14,13 +14,19 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import store
+import web
 from decide import decide_step, render_state, tree_state_hash
+from pathlib import Path
+
+WEB_DIR = Path(__file__).parent / "web"
+_SELF = sys.modules[__name__]
 
 HOST = os.environ.get("HYTREE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("HYTREE_PORT", "8765"))
@@ -141,6 +147,24 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            page = WEB_DIR / "index.html"
+            if not page.exists():
+                self._send({"error": "web/index.html not found"}, 404)
+                return
+            body = page.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/api/overview":
+            self._send(web.overview(store.load(), _SELF))
+            return
+        if self.path == "/api/results":
+            self._send(web.results_payload(store.load()))
+            return
         if self.path == "/status":
             self._send({
                 "running": _running.is_set(), "paused": _paused.is_set(),
@@ -180,6 +204,9 @@ class Handler(BaseHTTPRequestHandler):
             with _events_lock:
                 _events.append(intent)
             self._send({"ok": True, "intent": intent, "queued": len(_events)})
+        elif self.path == "/api/verdict":
+            r = web.verdict(body.get("gid", ""), body.get("action", ""))
+            self._send(r, 200 if r.get("ok") else 400)
         elif self.path == "/step":
             try:
                 r = _step()

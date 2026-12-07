@@ -1,0 +1,93 @@
+"""
+hytree Web 控制台 —— 后端数据聚合（只读 + 验收动作）。
+
+不含任何决策逻辑：把 store / executor 的现成能力整理成前端可直接消费的 JSON。
+"""
+
+from __future__ import annotations
+
+import store
+import executor
+
+
+def tree_payload(tree) -> list[dict]:
+    """按根递归输出结构化树，供前端嵌套渲染。"""
+    def walk(node, depth):
+        abs_ = node.data.get("_abstraction")
+        return {
+            "id": node.node_id, "layer": node.layer, "depth": depth,
+            "model": node.model,
+            "category": abs_.category if abs_ else "",
+            "goals": [{"gid": gid, "intent": g.intent, "status": g.status,
+                       "clearer": bool(g.clearer)}
+                      for gid, g in node.goals.items() if not gid.startswith("_")],
+            "children": [walk(c, depth + 1) for c in node.children],
+        }
+    return [walk(r, 0) for r in tree.roots]
+
+
+def overview(tree, service) -> dict:
+    nodes = len(tree.nodes)
+    parents = sum(1 for n in tree.nodes.values() if n.children)
+    pending = executed = failed = accepted = 0
+    for n in tree.nodes.values():
+        for gid, g in n.goals.items():
+            if gid.startswith("_"):
+                continue
+            if g.status == "pending":
+                pending += 1
+            elif g.status == "executed":
+                executed += 1
+            elif g.status == "failed":
+                failed += 1
+            elif g.status == "accepted":
+                accepted += 1
+    return {
+        "running": service._running.is_set(),
+        "paused": service._paused.is_set(),
+        "busy": service._busy.is_set(),
+        "interval": service.INTERVAL,
+        "pending_events": len(service._events),
+        "budget": {"limit": service.DAILY_LIMIT,
+                   "today": store.today_api_calls(),
+                   "halted": service._budget_halted.is_set()},
+        "stats": store.service_stats(),
+        "counts": {"nodes": nodes, "parents": parents, "pending": pending,
+                   "executed": executed, "failed": failed, "accepted": accepted},
+        "tree": tree_payload(tree),
+    }
+
+
+def results_payload(tree) -> dict:
+    waiting, failed = [], []
+    accepted = 0
+    for nid, node in tree.nodes.items():
+        for gid, g in node.goals.items():
+            if gid.startswith("_"):
+                continue
+            item = {"gid": gid, "nid": nid, "intent": g.intent,
+                    "criteria": len(g.success_criteria),
+                    "preview": g.result.split("[工具轨迹]")[0].strip()
+                               .replace("\n", " ")[:220],
+                    "result": g.result}
+            if g.status == "executed":
+                waiting.append(item)
+            elif g.status == "failed":
+                failed.append(item)
+            elif g.status == "accepted":
+                accepted += 1
+    return {"waiting": waiting, "failed": failed, "accepted": accepted}
+
+
+def verdict(gid: str, action: str) -> dict:
+    tree = store.load()
+    if action == "accept":
+        ok = executor.accept(tree, gid)
+    elif action == "reject":
+        ok = executor.reject(tree, gid)
+    elif action == "retry":
+        ok = executor.retry(tree, gid)
+    else:
+        return {"ok": False, "error": "unknown action"}
+    store.save(tree)
+    return {"ok": ok, "gid": gid, "action": action}
