@@ -35,7 +35,8 @@ INTERVAL = float(os.environ.get("HYTREE_INTERVAL", "15"))
 _lock = threading.Lock()          # 决策锁：保证全局只有一个自主决策在跑
 _events: list[str] = []           # 投喂事件队列（不直接改树，避免与决策 lost update）
 _events_lock = threading.Lock()
-_running = threading.Event()
+_running = threading.Event()   # 服务运行标志（全程 set，不可用于定时等待）
+_wakeup = threading.Event()    # 停止唤醒；调度间隔用它的 wait，未 set 时才会真正等待超时
 _paused = threading.Event()
 _busy = threading.Event()
 _steps = {"n": 0, "skipped": 0}
@@ -63,6 +64,7 @@ def enqueue(intent: str) -> int:
 def stop():
     """停止服务（供 REPL 退出时调用）。"""
     _running.clear()
+    _wakeup.set()
     if "server" in globals():
         server.shutdown()
 
@@ -113,7 +115,7 @@ def _scheduler():
                 _budget_halted.clear()
                 print("[budget] 新的一天，成本熔断自动解除", flush=True)
             else:
-                _running.wait(INTERVAL)
+                _wakeup.wait(INTERVAL)
                 continue
         # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step 里串行
         if not _paused.is_set():
@@ -124,14 +126,14 @@ def _scheduler():
                     if state == _last["state"]:
                         _steps["skipped"] += 1
                         _last["action"] = "idle_skipped"
-                        _running.wait(INTERVAL)
+                        _wakeup.wait(INTERVAL)
                         continue
                 _step()
             except Exception as e:
                 store.log_service(datetime.now().isoformat(), None, None,
                                   "error", str(e), 0.0)
                 print(f"[scheduler error] {e}", flush=True)
-        _running.wait(INTERVAL)
+        _wakeup.wait(INTERVAL)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -229,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
 def _shutdown():
     time.sleep(0.3)
     _running.clear()
+    _wakeup.set()
     server.shutdown()
 
 

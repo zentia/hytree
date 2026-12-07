@@ -317,6 +317,31 @@ def clear_cache():
         conn.close()
 
 
+def update_goal(gid: str, expected: set[str] | None = None, **fields) -> bool:
+    """局部更新单个 Goal，不做全量快照覆盖。
+
+    验收/重试这类用户动作只改一个 Goal 的字段，必须与决策步的全量 save 解耦，
+    否则会互相覆盖。expected 用于校验当前状态，避免非法状态转换。
+    """
+    conn = _connect()
+    try:
+        with conn:
+            rows = conn.execute("SELECT node_id, goals FROM nodes").fetchall()
+            for nid, goals_json in rows:
+                goals = json.loads(goals_json)
+                if gid not in goals:
+                    continue
+                if expected is not None and goals[gid].get("status", "pending") not in expected:
+                    return False
+                goals[gid].update(fields)
+                conn.execute("UPDATE nodes SET goals=? WHERE node_id=?",
+                             (json.dumps(goals, ensure_ascii=False), nid))
+                return True
+        return False
+    finally:
+        conn.close()
+
+
 def today_api_calls() -> int:
     """今日累计 API 调用数（基于 service_log，跨进程/重启持久）。"""
     conn = _connect()

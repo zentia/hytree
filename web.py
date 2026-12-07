@@ -7,7 +7,6 @@ hytree Web 控制台 —— 后端数据聚合（只读 + 验收动作）。
 from __future__ import annotations
 
 import store
-import executor
 
 
 def tree_payload(tree) -> list[dict]:
@@ -79,15 +78,18 @@ def results_payload(tree) -> dict:
     return {"waiting": waiting, "failed": failed, "accepted": accepted}
 
 
+VERDICT_FIELDS = {
+    "accept": ({"status": "accepted"}, {"executed"}),
+    "reject": ({"status": "pending", "result": "", "success_criteria": []}, {"executed"}),
+    "retry": ({"status": "pending", "result": "", "success_criteria": []}, {"failed"}),
+}
+
+
 def verdict(gid: str, action: str) -> dict:
-    tree = store.load()
-    if action == "accept":
-        ok = executor.accept(tree, gid)
-    elif action == "reject":
-        ok = executor.reject(tree, gid)
-    elif action == "retry":
-        ok = executor.retry(tree, gid)
-    else:
+    """局部更新，不动其它节点，避免与决策步的全量 save 互相覆盖。"""
+    spec = VERDICT_FIELDS.get(action)
+    if spec is None:
         return {"ok": False, "error": "unknown action"}
-    store.save(tree)
+    fields, expected = spec
+    ok = store.update_goal(gid, expected=expected, **fields)
     return {"ok": ok, "gid": gid, "action": action}

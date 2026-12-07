@@ -129,10 +129,8 @@ def cmd_results():
 
 
 def cmd_verdict(gid, accept_flag):
-    tree = load()
-    fn = executor.accept if accept_flag else executor.reject
-    ok = fn(tree, gid)
-    save(tree)
+    import web
+    ok = web.verdict(gid, "accept" if accept_flag else "reject")["ok"]
     verb = "验收通过" if accept_flag else "验收拒绝（回到 pending）"
     print(f"{gid} {verb}" if ok else f"{gid} 状态不允许该操作（需为 executed）")
 

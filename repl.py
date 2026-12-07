@@ -113,9 +113,8 @@ def cmd_verdict(arg: str, order: list[str], accept: bool):
         print("序号无效，先输入 r 查看待验收项")
         return
     gid = order[int(arg) - 1]
-    tree = store.load()
-    ok = executor.accept(tree, gid) if accept else executor.reject(tree, gid)
-    store.save(tree)
+    import web
+    ok = web.verdict(gid, "accept" if accept else "reject")["ok"]
     print(f"{gid} {'验收通过' if accept else '验收拒绝（回到 pending）'}" if ok
           else f"{gid} 状态不允许该操作")
 
@@ -161,10 +160,9 @@ def main():
             if not arg.isdigit() or not (1 <= int(arg) <= len(retry_order)):
                 print("序号无效，先输入 r 查看失败项")
             else:
-                tree = store.load()
+                import web
                 gid = retry_order[int(arg) - 1]
-                executor.retry(tree, gid)
-                store.save(tree)
+                web.verdict(gid, "retry")
                 print(f"{gid} 已放回待办，等待重新执行")
         elif cmd in ("t", "tree"):
             print(render_state(store.load()))

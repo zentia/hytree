@@ -222,7 +222,29 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 
 
+def _merge_verdict_states(tree: Tree):
+    """提交前合并用户在决策步期间做出的验收/拒绝/重试。
+
+    决策步持有开始时的快照；用户通过 Web/REPL/CLI 的局部更新只改单个 Goal。
+    这里把库里更新的状态合并回快照，避免全量 save 把用户动作覆盖掉。
+    """
+    fresh = store.load()
+    for nid, node in tree.nodes.items():
+        fn = fresh.nodes.get(nid)
+        if fn is None:
+            continue
+        for gid, g in node.goals.items():
+            fg = fn.goals.get(gid)
+            if fg is None:
+                continue
+            if fg.status in ("accepted", "pending") and g.status in ("executed", "failed"):
+                g.status = fg.status
+                g.result = fg.result
+                g.success_criteria = fg.success_criteria
+
+
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
+    _merge_verdict_states(tree)
     store.save(tree)
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0
