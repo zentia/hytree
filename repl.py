@@ -1,0 +1,181 @@
+"""
+hytree 交互式会话（REPL）—— 把使用收敛到"投喂 / 看结果 / 验收"三件事。
+
+设计：与常驻服务同进程（服务跑在 daemon 线程），投喂复用 service.enqueue 事件队列，
+其余直接读 store / 调 executor，不新增后端能力、不改决策逻辑。
+隐藏端口、curl、命令名与 goal_id。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import service
+import store
+import executor
+from decide import render_state
+
+HELP = """命令：
+  直接输入文字   投喂一个目标
+  s              状态（树摘要 / 待办 / 待验收 / 今日调用）
+  r              查看执行结果与待验收项（带序号）
+  a <序号>       验收通过        j <序号>  验收拒绝（回到 pending）
+  x <序号>       重试执行失败项
+  t              树结构          l        最近日志
+  h              帮助            q        退出并停止服务
+"""
+
+
+def _wait_ready(timeout: float = 5.0):
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://{service.HOST}:{service.PORT}/status",
+                                       timeout=0.5):
+                return True
+        except Exception:
+            time.sleep(0.1)
+    return False
+
+
+def _tree_summary(tree) -> tuple[int, int, int, int]:
+    nodes = len(tree.nodes)
+    parents = sum(1 for n in tree.nodes.values() if n.children)
+    pending = executed = 0
+    for n in tree.nodes.values():
+        for gid, g in n.goals.items():
+            if gid.startswith("_"):
+                continue
+            if g.status == "pending":
+                pending += 1
+            elif g.status == "executed":
+                executed += 1
+    return nodes, parents, pending, executed
+
+
+def cmd_status():
+    tree = store.load()
+    nodes, parents, pending, executed = _tree_summary(tree)
+    stats = store.service_stats()
+    budget = {"limit": service.DAILY_LIMIT, "today": store.today_api_calls(),
+              "halted": service._budget_halted.is_set()}
+    print(f"树 {nodes} 节点 / {parents} 父    待办 {pending}    待验收 {executed}    "
+          f"待消费事件 {len(service._events)}")
+    print(f"今日调用 {budget['today']}/{budget['limit']}"
+          f"{'  [异常线已触发]' if budget['halted'] else ''}    "
+          f"累计 {stats['steps']} 步 / 平均 {stats['avg_elapsed']}s")
+    print(f"服务 {'暂停' if service._paused.is_set() else '运行中'}    "
+          f"间隔 {service.INTERVAL}s    决策中={service._busy.is_set()}")
+
+
+def cmd_results():
+    """打印结果，返回 (验收序号, 重试序号) 两个映射。"""
+    tree = store.load()
+    order: list[str] = []
+    retry_order: list[str] = []
+    accepted = 0
+    waiting, failed = [], []
+    for nid, node in tree.nodes.items():
+        for gid, g in node.goals.items():
+            if gid.startswith("_"):
+                continue
+            if g.status == "accepted":
+                accepted += 1
+            elif g.status == "executed":
+                waiting.append((gid, nid, g))
+            elif g.status == "failed":
+                failed.append((gid, nid, g))
+    if waiting:
+        print(f"待验收 {len(waiting)} 项（另已验收 {accepted} 项）：")
+        for i, (gid, nid, g) in enumerate(waiting, 1):
+            order.append(gid)
+            print(f"  [{i}] {g.intent[:70]}  ({nid})")
+            if g.success_criteria:
+                print(f"      父模型量化建议 {len(g.success_criteria)} 条")
+            preview = g.result.split("[工具轨迹]")[0].strip().replace("\n", " ")[:110]
+            print(f"      产出：{preview}...")
+        print("  a <序号> 通过 / j <序号> 拒绝")
+    else:
+        print("没有待验收项" + (f"（已验收 {accepted} 项）" if accepted else ""))
+    if failed:
+        print(f"\n执行失败 {len(failed)} 项（未产出有效结论，不计入验收）：")
+        for i, (gid, nid, g) in enumerate(failed, 1):
+            retry_order.append(gid)
+            print(f"  [{i}] {g.intent[:70]}  ({nid})  {g.result.splitlines()[0][:40]}")
+        print("  x <序号> 重试")
+    return order, retry_order
+
+
+def cmd_verdict(arg: str, order: list[str], accept: bool):
+    if not arg.isdigit() or not (1 <= int(arg) <= len(order)):
+        print("序号无效，先输入 r 查看待验收项")
+        return
+    gid = order[int(arg) - 1]
+    tree = store.load()
+    ok = executor.accept(tree, gid) if accept else executor.reject(tree, gid)
+    store.save(tree)
+    print(f"{gid} {'验收通过' if accept else '验收拒绝（回到 pending）'}" if ok
+          else f"{gid} 状态不允许该操作")
+
+
+def cmd_log():
+    rows = store.recent_service_log(10)
+    for r in rows:
+        print(f"  tick {r['tick']}: {r['action']} → {r['msg'][:90]}  "
+              f"[{r['api_calls']} 调用 / {r['elapsed']:.1f}s]")
+
+
+def main():
+    threading.Thread(target=service.main, daemon=True).start()
+    if not _wait_ready():
+        print("服务启动失败，请检查端口是否被占用")
+        return
+    print("hytree 已启动。" + "  输入 h 看命令，q 退出。")
+    order: list[str] = []
+    retry_order: list[str] = []
+    while True:
+        try:
+            line = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not line:
+            continue
+        parts = line.split(maxsplit=1)
+        cmd, arg = parts[0].lower(), (parts[1] if len(parts) > 1 else "")
+        if cmd in ("q", "quit", "exit"):
+            break
+        elif cmd in ("h", "help", "?"):
+            print(HELP)
+        elif cmd in ("s", "status"):
+            cmd_status()
+        elif cmd in ("r", "results"):
+            order, retry_order = cmd_results()
+        elif cmd in ("a", "accept"):
+            cmd_verdict(arg, order, True)
+        elif cmd in ("j", "reject"):
+            cmd_verdict(arg, order, False)
+        elif cmd in ("x", "retry"):
+            if not arg.isdigit() or not (1 <= int(arg) <= len(retry_order)):
+                print("序号无效，先输入 r 查看失败项")
+            else:
+                tree = store.load()
+                gid = retry_order[int(arg) - 1]
+                executor.retry(tree, gid)
+                store.save(tree)
+                print(f"{gid} 已放回待办，等待重新执行")
+        elif cmd in ("t", "tree"):
+            print(render_state(store.load()))
+        elif cmd in ("l", "log"):
+            cmd_log()
+        else:
+            n = service.enqueue(line)
+            print(f"已投喂（队列 {n} 条）：{line}")
+    service.stop()
+    print("服务已停止")
+
+
+if __name__ == "__main__":
+    main()

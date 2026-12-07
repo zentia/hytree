@@ -30,7 +30,8 @@ USAGE = """用法：
   python -u agent.py tools                 # 查看子模型可用工具
   python -u agent.py accept <goal_id>      # 发起方验收通过
   python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
-  python -u agent.py serve                 # 启动常驻服务（P1）
+  python -u agent.py start                 # 启动服务并进入交互式会话（推荐）
+  python -u agent.py serve                 # 只启动常驻服务（P1）
   python -u agent.py status                # 查看常驻服务状态与指标
   python -u agent.py cache [clear]         # 查看归纳缓存条数 / 清空
   python -u agent.py reset                 # 清空树
@@ -202,6 +203,9 @@ def main():
             print("归纳缓存已清空")
         else:
             print(f"归纳缓存条数: {cache_size()}")
+    elif cmd == "start":
+        import repl
+        repl.main()
     elif cmd == "serve":
         import service
         service.main()

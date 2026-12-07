@@ -43,8 +43,8 @@ def _parse(raw: str) -> dict | None:
 
 def run(goal: str, model: str, scope: list[str] | None = None,
         max_steps: int = 6, verbose: bool = False,
-        clearer: str = "") -> tuple[str, list[str]]:
-    """执行一个目标，返回 (最终结论, 工具轨迹)。
+        clearer: str = "") -> tuple[str, list[str], bool]:
+    """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
     """
@@ -66,11 +66,11 @@ def run(goal: str, model: str, scope: list[str] | None = None,
             # 模型没按协议输出 → 视为直接给出最终答案
             if verbose:
                 print(f"  [step {step}] 非协议输出，作为最终答案")
-            return raw, trace
+            return raw, trace, True
         if action.get("action") == "final":
             if verbose:
                 print(f"  [step {step}] final")
-            return action.get("content", ""), trace
+            return action.get("content", ""), trace, True
         name = action.get("tool", "")
         args = action.get("args") or {}
         result = tools.execute(name, args, {"model": model})
@@ -79,4 +79,4 @@ def run(goal: str, model: str, scope: list[str] | None = None,
         if verbose:
             print(f"  [{line}]")
         history.append(f"你调用了 {name}({json.dumps(args, ensure_ascii=False)})，结果：\n{result[:3000]}")
-    return "达到工具调用轮数上限，未能给出最终结论", trace
+    return "达到工具调用轮数上限，未能给出最终结论", trace, False

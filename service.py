@@ -47,6 +47,20 @@ def _budget_exceeded() -> bool:
     return DAILY_LIMIT > 0 and store.today_api_calls() >= DAILY_LIMIT
 
 
+def enqueue(intent: str) -> int:
+    """同进程内投喂事件（供 REPL 使用），与 HTTP /add 共用同一队列。"""
+    with _events_lock:
+        _events.append(intent)
+        return len(_events)
+
+
+def stop():
+    """停止服务（供 REPL 退出时调用）。"""
+    _running.clear()
+    if "server" in globals():
+        server.shutdown()
+
+
 def _drain_events():
     """决策步开始时统一消费投喂事件，落库后再让模型看到最新树。"""
     with _events_lock:

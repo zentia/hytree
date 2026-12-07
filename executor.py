@@ -22,8 +22,8 @@ from hunyuan import child_client, HY_CHILD_MODEL
 import runtime
 
 
-def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str]]:
-    """用该子模型被指派的规格执行单个目标，返回 (结果, 工具轨迹)。
+def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
+    """用该子模型被指派的规格执行单个目标，返回 (结果, 工具轨迹, 是否正常完成)。
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
     """
@@ -60,13 +60,13 @@ def execute_node(tree: Tree, node_id: str) -> dict:
     for gid, goal in node.goals.items():
         if gid.startswith("_") or goal.status != "pending":
             continue
-        result, trace = execute_goal(node, goal)
+        result, trace, ok = execute_goal(node, goal)
         goal.result = result
         if trace:
             goal.result += "\n\n[工具轨迹]\n" + "\n".join(trace)
-        goal.status = "executed"
+        goal.status = "executed" if ok else "failed"
         parent = node.parent
-        if parent is not None:
+        if ok and parent is not None:
             goal.success_criteria = suggest_criteria(tree, node, goal)
         done[gid] = goal.result[:100]
     return done
@@ -143,6 +143,19 @@ def refine_all(tree: Tree) -> list[str]:
             changed, msg = refine_goal(node, g)
             log.append(f"{gid}@{nid}: {msg}")
     return log
+
+
+def retry(tree: Tree, gid: str) -> bool:
+    """把执行失败的目标放回 pending，等待重新执行。"""
+    for node in tree.nodes.values():
+        if gid in node.goals:
+            g = node.goals[gid]
+            if g.status == "failed":
+                g.status = "pending"
+                g.result = ""
+                g.success_criteria = []
+                return True
+    return False
 
 
 def pending_goals(tree: Tree) -> list[tuple[str, str, str, str]]:

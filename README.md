@@ -42,6 +42,7 @@ HY_MODEL=hy4
 
 ```bash
 cd I:/OSGame/hytree
+python -u agent.py start                      # 推荐：启动服务并进入交互式会话
 python -u agent.py add "移动端 崩溃 排查"     # 需求者投喂目标
 python -u agent.py add "移动端 卡死 排查"
 python -u agent.py grow 12                    # 让树自主生长（模型驱动，直到自己判断合理才停）
@@ -104,6 +105,23 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
+
+## 交互式会话（推荐入口）
+
+`python -u agent.py start` 启动常驻服务并进入 REPL，把使用收敛到**投喂 / 看结果 / 验收**三件事，隐藏端口、curl、命令名与 goal_id：
+
+| 输入 | 作用 |
+|------|------|
+| 直接输入文字 | 投喂目标（复用事件队列，立即返回） |
+| `s` | 状态：树摘要、待办、待验收、今日调用、异常线 |
+| `r` | 结果列表：**待验收项带序号** + 单独列出执行失败项 |
+| `a <序号>` / `j <序号>` | 验收通过 / 拒绝（回到 pending） |
+| `x <序号>` | 重试执行失败项 |
+| `t` / `l` / `h` / `q` | 树结构 / 最近日志 / 帮助 / 退出并停服务 |
+
+`assign`/`abstract`/`refine`/`grow` 这些动作服务会自主选择，日常无需手动调用；`serve`、`models`、`cache`、`tools` 等保留为高级命令。
+
+**执行失败状态**：`runtime.run` 轮数耗尽时返回未完成标志，执行体记为 `failed` 而非 `executed`，不生成父模型量化建议、不进验收列表；可用 `x <序号>` 或 `agent.py` 之外的方式重试。历史 6 项此类记录已修正为 `failed`。
 
 ## 常驻服务（P1）
 
@@ -176,6 +194,7 @@ LLM 无状态，每步仍需完整上下文，所以这里是"紧凑全量视图
 | `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
 | `agent.py` | CLI：add / grow / show / runs / reset |
 | `executor.py` | 执行体：子模型按指派规格执行目标 + 父模型量化建议 + 验收状态 |
+| `repl.py` | 交互式会话（推荐入口，收敛到投喂/看结果/验收） |
 | `decide.py` | 单步自主决策引擎（P1，动作集覆盖整棵树自主运转） |
 | `service.py` | 常驻 HTTP 服务 + 调度线程 + 结构化指标 |
 | `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |

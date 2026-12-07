@@ -76,7 +76,8 @@ def _render(lines: list[str], node, depth: int):
         goals.append(f"{g.intent}[{g.status}]")
     abs_ = node.data.get("_abstraction")
     category = f" 归类={abs_.category}" if abs_ else ""
-    spec = f" 规格={node.model}" if node.model else " 规格=未指派"
+    # 规格是父模型指派给子模型的，父节点不承担规格
+    spec = (f" 规格={node.model}" if node.model else " 规格=未指派") if node.layer == 0 else ""
     clearer = " 有反哺建议" if any(g.clearer for g in node.goals.values()) else ""
     lines.append(f"{pad}[{role}] {node.node_id}{spec} 目标={goals}{category}{clearer}")
     for c in node.children:
