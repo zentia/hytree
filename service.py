@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -36,7 +37,7 @@ _lock = threading.Lock()          # 决策锁：保证全局只有一个自主�
 _events: list[str] = []           # 投喂事件队列（不直接改树，避免与决策 lost update）
 _events_lock = threading.Lock()
 _running = threading.Event()   # 服务运行标志（全程 set，不可用于定时等待）
-_wakeup = threading.Event()    # 停止唤醒；调度间隔用它的 wait，未 set 时才会真正等待超时
+_kick: queue.Queue = queue.Queue()   # 唤醒信号：投喂入队 / 停止 时 put 一次
 _paused = threading.Event()
 _busy = threading.Event()
 _steps = {"n": 0, "skipped": 0}
@@ -54,17 +55,29 @@ def _budget_exceeded() -> bool:
     return DAILY_LIMIT > 0 and store.today_api_calls() >= DAILY_LIMIT
 
 
+def _wait_tick():
+    """等待一个调度周期；收到投喂/停止信号时提前返回。"""
+    try:
+        _kick.get(timeout=INTERVAL)
+    except queue.Empty:
+        pass
+
+
 def enqueue(intent: str) -> int:
-    """同进程内投喂事件（供 REPL 使用），与 HTTP /add 共用同一队列。"""
+    """投喂事件（HTTP /add 与 REPL 共用）。队列由空变非空时唤醒调度器。"""
     with _events_lock:
+        was_empty = not _events
         _events.append(intent)
-        return len(_events)
+        n = len(_events)
+    if was_empty:
+        _kick.put(1)
+    return n
 
 
 def stop():
     """停止服务（供 REPL 退出时调用）。"""
     _running.clear()
-    _wakeup.set()
+    _kick.put(1)
     if "server" in globals():
         server.shutdown()
 
@@ -115,7 +128,7 @@ def _scheduler():
                 _budget_halted.clear()
                 print("[budget] 新的一天，成本熔断自动解除", flush=True)
             else:
-                _wakeup.wait(INTERVAL)
+                _wait_tick()
                 continue
         # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step 里串行
         if not _paused.is_set():
@@ -126,14 +139,14 @@ def _scheduler():
                     if state == _last["state"]:
                         _steps["skipped"] += 1
                         _last["action"] = "idle_skipped"
-                        _wakeup.wait(INTERVAL)
+                        _wait_tick()
                         continue
                 _step()
             except Exception as e:
                 store.log_service(datetime.now().isoformat(), None, None,
                                   "error", str(e), 0.0)
                 print(f"[scheduler error] {e}", flush=True)
-        _wakeup.wait(INTERVAL)
+        _wait_tick()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -206,9 +219,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # 只投递事件，立即返回；实际落库由决策步开始时统一消费，
             # 避免与决策的 store.save 产生 lost update，也不被决策锁阻塞。
-            with _events_lock:
-                _events.append(intent)
-            self._send({"ok": True, "intent": intent, "queued": len(_events)})
+            n = enqueue(intent)
+            self._send({"ok": True, "intent": intent, "queued": n})
         elif self.path == "/api/delete":
             self._send(web.delete(body.get("gid", "")))
         elif self.path == "/api/verdict":
@@ -236,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 def _shutdown():
     time.sleep(0.3)
     _running.clear()
-    _wakeup.set()
+    _kick.put(1)
     server.shutdown()
 
 

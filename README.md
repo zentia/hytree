@@ -126,6 +126,8 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 后端只做数据聚合：`web.py` 提供 `overview`/`results_payload`/`verdict`，`service.py` 托管 `web/index.html` 并暴露 `GET /api/overview`、`GET /api/results`、`POST /api/verdict`。不含任何决策逻辑。
 
+**投喂唤醒**：事件队列由空变非空时 `enqueue` 会 put 一个 `_kick` 信号，调度器用 `queue.Queue.get(timeout=INTERVAL)` 等待，收到信号立即跑一个决策步消费事件，不必等下一个调度周期；连续投喂只产生一个信号，不会触发多余决策步。只改调度时机，不碰决策逻辑。
+
 **并发一致性**：验收/拒绝/重试走 `store.update_goal` **局部更新**（只改一个 Goal，带状态校验），不做全量快照覆盖；决策步在 `store.save` 前由 `decide._merge_verdict_states` 合并库里更新的验收状态。因此 Web、REPL、CLI 三条验收路径与后台决策步并发时都不会互相覆盖。调度间隔用独立的 `_wakeup` Event 等待（`_running` 是全程 set 的运行标志，不能用它做定时等待），否则间隔形同虚设、决策步会全速连续跑。
 
 ## 交互式会话（推荐入口）
