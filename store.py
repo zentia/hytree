@@ -1,23 +1,81 @@
 """
-hytree 持久化 —— 让树的状态跨进程/跨次运行可恢复。
+hytree 持久化（P0）—— SQLite 事务存储，让树的状态跨进程/跨次运行可恢复且并发安全。
 
-真实 agent 与演示脚本的根本区别：树不能每次运行都从头长。
-用扁平结构（节点表 + 边 + 根列表）序列化，避免 parent/children 的循环引用。
+与 P0 之前的区别：
+- tree.json 单文件 → SQLite（WAL + 事务，原子写，busy_timeout 处理并发）。
+- 提供 mutate()：在单个 IMMEDIATE 事务内 load→改→save，避免并发 add 丢数据。
+- 提供 runs / tick_log：记录生长轨迹与断点续跑状态，供可观测性与续跑使用。
+- 首次运行自动从旧 tree.json 迁移，不丢已有树。
+
+注意：本文件只属于【承载基础设施层】，不参与任何"树的生长逻辑"决策。
 """
 
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
+import uuid
+from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
 from core import Tree
 
-STORE_PATH = Path(__file__).parent / "tree.json"
+DB_PATH = Path(os.environ.get("HYTREE_DB") or (Path(__file__).parent / "hytree.db"))
+LEGACY_JSON = Path(__file__).parent / "tree.json"
 
 
-def save(tree: Tree, path: Path = STORE_PATH):
-    nodes = {}
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=10)
+    conn.execute("PRAGMA busy_timeout=10000")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        # 两个进程同时首次初始化 DB 时，切换 WAL 会竞争失败并报 readonly。
+        # 回退默认 journal 模式：事务安全由 BEGIN IMMEDIATE + busy_timeout 保证，
+        # WAL 只是读写并发优化，非必需。
+        pass
+    _ensure_schema(conn)
+    return conn
+
+
+def _ensure_schema(conn: sqlite3.Connection):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS nodes (
+            node_id TEXT PRIMARY KEY,
+            layer   INTEGER NOT NULL,
+            goals   TEXT NOT NULL,
+            data    TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS edges (
+            parent_id TEXT NOT NULL,
+            child_id  TEXT NOT NULL,
+            PRIMARY KEY (parent_id, child_id)
+        );
+        CREATE TABLE IF NOT EXISTS roots (
+            node_id TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS runs (
+            run_id     TEXT PRIMARY KEY,
+            created_at TEXT NOT NULL,
+            status     TEXT NOT NULL,
+            last_tick  INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS tick_log (
+            run_id TEXT NOT NULL,
+            tick   INTEGER NOT NULL,
+            action TEXT NOT NULL,
+            msg    TEXT NOT NULL,
+            ts     TEXT NOT NULL,
+            PRIMARY KEY (run_id, tick)
+        );
+    """)
+
+
+# --- 序列化 ---------------------------------------------------------------
+def _node_rows(tree: Tree):
     for nid, n in tree.nodes.items():
         goals = {}
         for gid, g in n.goals.items():
@@ -37,33 +95,34 @@ def save(tree: Tree, path: Path = STORE_PATH):
                 }
             elif isinstance(v, (str, int, float, bool, list, dict, type(None))):
                 data[k] = v
-        nodes[nid] = {"layer": n.layer, "goals": goals, "data": data,
-                      "children": [c.node_id for c in n.children]}
-    payload = {
-        "nodes": nodes,
-        "roots": [r.node_id for r in tree.roots],
-    }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        edges = [c.node_id for c in n.children]
+        yield nid, n.layer, json.dumps(goals, ensure_ascii=False), json.dumps(data, ensure_ascii=False), edges
 
 
-def load(path: Path = STORE_PATH) -> Tree:
-    """从磁盘恢复树。文件不存在时返回空树。"""
+def _save_to_conn(conn: sqlite3.Connection, tree: Tree):
+    conn.execute("DELETE FROM edges")
+    conn.execute("DELETE FROM roots")
+    conn.execute("DELETE FROM nodes")
+    for nid, layer, goals, data, edges in _node_rows(tree):
+        conn.execute("INSERT INTO nodes VALUES (?,?,?,?)", (nid, layer, goals, data))
+        for cid in dict.fromkeys(edges):  # 去重
+            conn.execute("INSERT OR IGNORE INTO edges VALUES (?,?)", (nid, cid))
+    for r in dict.fromkeys(r.node_id for r in tree.roots):
+        conn.execute("INSERT OR IGNORE INTO roots VALUES (?)", (r,))
+
+
+def _load_from_conn(conn: sqlite3.Connection) -> Tree:
     tree = Tree()
-    if not path.exists():
-        return tree
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    nodes_data = payload.get("nodes", {})
-
-    # 第一遍：建节点
-    for nid, nd in nodes_data.items():
-        node = Node(nid, layer=nd.get("layer", 0))
-        for gid, g in nd.get("goals", {}).items():
+    rows = conn.execute("SELECT node_id, layer, goals, data FROM nodes").fetchall()
+    for nid, layer, goals_json, data_json in rows:
+        node = Node(nid, layer=layer)
+        for gid, g in json.loads(goals_json).items():
             node.goals[gid] = Goal(
                 id=g.get("id", gid), intent=g.get("intent", ""),
                 scope=g.get("scope", []), success_criteria=g.get("success_criteria", []),
                 origin=g.get("origin", "requester"),
             )
-        for k, v in nd.get("data", {}).items():
+        for k, v in json.loads(data_json).items():
             if k == "_abstraction" and isinstance(v, dict):
                 node.data[k] = Abstraction(
                     category=v.get("category", ""),
@@ -74,17 +133,134 @@ def load(path: Path = STORE_PATH) -> Tree:
             else:
                 node.data[k] = v
         tree.nodes[nid] = node
-
-    # 第二遍：重建 parent / children 关系（去重，纠正历史脏数据）
-    for nid, nd in nodes_data.items():
-        node = tree.nodes[nid]
-        seen = set()
-        for cid in nd.get("children", []):
-            if cid in tree.nodes and cid not in seen:
-                seen.add(cid)
-                child = tree.nodes[cid]
-                child.parent = node
-                node.children.append(child)
-
-    tree.roots = [tree.nodes[r] for r in payload.get("roots", []) if r in tree.nodes]
+    for pid, cid in conn.execute("SELECT parent_id, child_id FROM edges"):
+        if pid in tree.nodes and cid in tree.nodes:
+            child = tree.nodes[cid]
+            child.parent = tree.nodes[pid]
+            tree.nodes[pid].children.append(child)
+    tree.roots = [tree.nodes[r] for (r,) in conn.execute("SELECT node_id FROM roots") if r in tree.nodes]
     return tree
+
+
+# --- 公开接口（签名与旧版一致） -------------------------------------------
+def save(tree: Tree, path: Path | None = None):
+    """全量快照写入（原子事务）。"""
+    conn = _connect()
+    try:
+        with conn:
+            _save_to_conn(conn, tree)
+    finally:
+        conn.close()
+
+
+def load(path: Path | None = None) -> Tree:
+    conn = _connect()
+    try:
+        _migrate_if_needed(conn)
+        conn.commit()
+        return _load_from_conn(conn)
+    finally:
+        conn.close()
+
+
+def mutate(fn: Callable[[Tree], None]) -> Tree:
+    """在单个 IMMEDIATE 事务内 load→fn→save，保证并发安全（不会丢并发 add）。"""
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _migrate_if_needed(conn)
+        tree = _load_from_conn(conn)
+        fn(tree)
+        _save_to_conn(conn, tree)
+        conn.commit()
+        return tree
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _migrate_if_needed(conn: sqlite3.Connection):
+    """首次运行且存在旧 tree.json 时导入，避免丢失已有树。"""
+    if not LEGACY_JSON.exists():
+        return
+    if conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] > 0:
+        return
+    payload = json.loads(LEGACY_JSON.read_text(encoding="utf-8"))
+    nodes_data = payload.get("nodes", {})
+    # 只做 execute，事务由调用方（load 的 commit / mutate 的 IMMEDIATE 事务）管理
+    for nid, nd in nodes_data.items():
+        goals = json.dumps(nd.get("goals", {}), ensure_ascii=False)
+        data = json.dumps(nd.get("data", {}), ensure_ascii=False)
+        conn.execute("INSERT OR REPLACE INTO nodes VALUES (?,?,?,?)",
+                     (nid, nd.get("layer", 0), goals, data))
+        for cid in dict.fromkeys(nd.get("children", [])):
+            conn.execute("INSERT OR IGNORE INTO edges VALUES (?,?)", (nid, cid))
+    for r in payload.get("roots", []):
+        conn.execute("INSERT OR IGNORE INTO roots VALUES (?)", (r,))
+
+
+# --- 生长轨迹 / 断点续跑 ---------------------------------------------------
+def get_active_run() -> str | None:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT run_id FROM runs WHERE status='active' ORDER BY created_at DESC LIMIT 1").fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def create_run() -> str:
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT INTO runs VALUES (?,?,?,?)",
+                         (run_id, datetime.now().isoformat(), "active", 0))
+    finally:
+        conn.close()
+    return run_id
+
+
+def append_tick(run_id: str, tick: int, action: dict, msg: str):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO tick_log VALUES (?,?,?,?,?)",
+                         (run_id, tick, json.dumps(action, ensure_ascii=False), msg,
+                          datetime.now().isoformat()))
+            conn.execute("UPDATE runs SET last_tick=? WHERE run_id=?", (tick, run_id))
+    finally:
+        conn.close()
+
+
+def finish_run(run_id: str, status: str):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("UPDATE runs SET status=? WHERE run_id=?", (status, run_id))
+    finally:
+        conn.close()
+
+
+def get_run_history(run_id: str, limit: int = 8) -> list[dict]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT tick, action, msg FROM tick_log WHERE run_id=? ORDER BY tick DESC LIMIT ?",
+            (run_id, limit)).fetchall()
+        return [{"tick": t, "action": a, "msg": m} for t, a, m in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def list_runs(limit: int = 10) -> list[dict]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT run_id, created_at, status, last_tick FROM runs ORDER BY created_at DESC LIMIT ?",
+            (limit,)).fetchall()
+        return [{"run_id": r, "created_at": c, "status": s, "last_tick": t} for r, c, s, t in rows]
+    finally:
+        conn.close()

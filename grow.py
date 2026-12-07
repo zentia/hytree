@@ -113,16 +113,31 @@ def grow(
     max_ticks: int = 12,
     on_tick: Optional[Callable[[Tree], None]] = None,
     verbose: bool = True,
-) -> list[str]:
+    run_id: Optional[str] = None,
+) -> dict:
     """自治循环：模型持续决定下一步动作，直到自己选择 stop 或达到上限。
 
-    on_tick 回调用于在每个 tick 后持久化（避免中途失败丢失状态）。
+    P0 续跑层（承载基础设施，不改动模型自主决策逻辑）：
+    - 复用 active run 或新建；tick 编号跨调用续接（last_tick+1）。
+    - 每 tick 落一条 tick_log，下次续跑时恢复历史动作，避免重复。
+    - stop / maxed / 解析失败时标记 run 结束。
+    返回 {"run_id", "start_tick", "end_tick", "log", "status"}。
     """
+    import store
     client: HunyuanClient = tree.client
+    rid = run_id or store.get_active_run() or store.create_run()
+    history_rows = store.get_run_history(rid, limit=8)
+    start_tick = (history_rows[-1]["tick"] + 1) if history_rows else 1
+    history = [f"tick {r['tick']}: {r['action']}" for r in history_rows]
     log: list[str] = []
-    history: list[str] = []
+    status = "maxed"
+    end_tick = start_tick - 1
 
-    for tick in range(1, max_ticks + 1):
+    if verbose:
+        print(f"run_id={rid}  从 tick {start_tick} 开始（历史 {len(history_rows)} 条）")
+
+    for offset in range(max_ticks):
+        tick = start_tick + offset
         state = render_state(tree)
         hist = "\n".join(history[-6:]) if history else "（无）"
         user = (
@@ -137,21 +152,37 @@ def grow(
             end = raw.rindex("}") + 1
             action = json.loads(raw[start:end])
         except (ValueError, json.JSONDecodeError):
-            log.append(f"[tick {tick}] 模型输出无法解析，停止：{raw[:80]}")
+            msg = f"模型输出无法解析，停止：{raw[:80]}"
+            line = f"[tick {tick}] {msg}"
+            log.append(line)
+            store.append_tick(rid, tick, {}, msg)
+            status = "aborted"
+            end_tick = tick
+            if verbose:
+                print(line)
             break
         msg = apply_action(tree, action)
         line = f"[tick {tick}] {action.get('action')} → {msg}"
         log.append(line)
         history.append(f"tick {tick}: {action.get('action')} {action}")
+        store.append_tick(rid, tick, action, msg)
+        end_tick = tick
         if verbose:
             print(line)
         if on_tick:
             on_tick(tree)
         if action.get("action") == "stop":
+            status = "stopped"
             break
     else:
-        line = f"达到 max_ticks={max_ticks} 上限，停止"
+        line = f"达到 max_ticks={max_ticks} 上限，停止（run 仍 active，可续跑）"
         log.append(line)
         if verbose:
             print(line)
-    return log
+        # maxed 不代表 run 结束，保持 active 以便下次续跑
+        return {"run_id": rid, "start_tick": start_tick, "end_tick": end_tick,
+                "log": log, "status": "active"}
+
+    store.finish_run(rid, status)
+    return {"run_id": rid, "start_tick": start_tick, "end_tick": end_tick,
+            "log": log, "status": status}

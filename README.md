@@ -46,13 +46,18 @@ python -u agent.py add "移动端 崩溃 排查"     # 需求者投喂目标
 python -u agent.py add "移动端 卡死 排查"
 python -u agent.py grow 12                    # 让树自主生长（模型驱动，直到自己判断合理才停）
 python -u agent.py show                       # 查看当前树
+python -u agent.py runs                       # 查看生长 run 与决策轨迹
 python -u agent.py reset                      # 清空
 ```
 
-- **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 `tree.json`（已 gitignore）。
+- **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 SQLite（`hytree.db`，已 gitignore），首次运行自动从旧 `tree.json` 迁移。
 - **自主生长**：`grow` 每轮把"树状态 + 生长目标 + 历史动作"交给模型，由模型决定下一步动作，直到它自己选 `stop`。不再由脚本固定流程驱动。
-- **韧性**：每个 tick 自动持久化，中途被中断也不会丢状态，再跑一次 `grow` 就接着长。
+- **韧性（P0）**：每个 tick 自动落库 + 记 `tick_log`；中断后复用同一 `run_id` 从上次 tick 续跑，历史动作一并恢复，不重复决策。
+- **并发安全（P0）**：`add` 走 `mutate()` 单事务读改存，多进程同时投喂不丢、不重复。
+- **可配置**：`HYTREE_DB` 可指定库路径；密钥优先级为显式参数 > 环境变量 > `.env`（`.env` 仅本地开发）。
 - 建议加 `-u`（无缓冲）以实时看到每轮动作。
+
+P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 失败重试）。
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
 
@@ -91,8 +96,9 @@ python -u agent.py reset                      # 清空
 | `core.py` | 树编排：生长、重排、断裂吸附（智能由模型接管） |
 | `hunyuan.py` | 混元 `hy4` 客户端（标准库直调 OpenAI 兼容接口） |
 | `grow.py` | 自主生长引擎（B）：模型驱动多轮，直到自主 stop |
-| `store.py` | 树状态持久化（扁平结构，去重） |
-| `agent.py` | CLI：add / grow / show / reset |
+| `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
+| `agent.py` | CLI：add / grow / show / runs / reset |
+| `verify_p0.py` | P0 三项验收脚本 |
 | `main.py` | 早期固定流程演示（参考用） |
 
 ## 下一步

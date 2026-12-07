@@ -1,4 +1,7 @@
 .env
 tree.json
+hytree.db
+hytree.db-wal
+hytree.db-shm
 __pycache__/
 *.pyc
