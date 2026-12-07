@@ -35,9 +35,10 @@ _busy = threading.Event()
 _steps = {"n": 0, "skipped": 0}
 _last = {"state": None, "action": None}
 IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
-# 成本熔断（承载层）：单日累计 API 调用上限，0 = 不限。
-# 只在决策步开始前检查，不限制模型一轮内做几次抽象判断。
-DAILY_LIMIT = int(os.environ.get("HYTREE_DAILY_CALL_LIMIT", "500"))
+# 行为/异常线（承载层）：单日累计 API 调用上限，0 = 不限。
+# 免费额度下用途是空转告警而非省钱；只在决策步开始前检查，
+# 不限制模型一轮内做几次抽象判断。
+DAILY_LIMIT = int(os.environ.get("HYTREE_DAILY_CALL_LIMIT", "5000"))
 _budget_halted = threading.Event()
 _started = datetime.now().isoformat()
 
