@@ -120,7 +120,9 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态
 - 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
 
-**删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），并纳入 `decide._merge_external_changes`：决策步提交前会把库里已删除的目标从快照中移除，避免长决策步把已删目标写回来。
+**删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide._merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
+
+**prune 动作**：模型可自主选 `{"action":"prune","node":"..."}` 清理**空节点**（无任何具体目标；父仅含 `_common` 归类目标也算空）。`core.Tree.prune` 拒绝清理仍有目标的节点；父节点被清理时子节点按"断裂可存活"变为游离根，后续仍由模型决定归类。紧凑视图对空节点标 `<空节点>` 供模型识别。
 
 后端只做数据聚合：`web.py` 提供 `overview`/`results_payload`/`verdict`，`service.py` 托管 `web/index.html` 并暴露 `GET /api/overview`、`GET /api/results`、`POST /api/verdict`。不含任何决策逻辑。
 

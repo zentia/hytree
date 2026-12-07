@@ -73,6 +73,10 @@ def _ensure_schema(conn: sqlite3.Connection):
             ts     TEXT NOT NULL,
             PRIMARY KEY (run_id, tick)
         );
+        CREATE TABLE IF NOT EXISTS deleted_goals (
+            gid TEXT PRIMARY KEY,
+            ts  TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS induction_cache (
             key     TEXT PRIMARY KEY,
             kind    TEXT NOT NULL,
@@ -342,6 +346,26 @@ def update_goal(gid: str, expected: set[str] | None = None, **fields) -> bool:
         conn.close()
 
 
+def recent_deletions() -> list[str]:
+    """显式删除记录，供决策步合并用（不能靠"库里不存在"推断删除）。"""
+    conn = _connect()
+    try:
+        return [r[0] for r in conn.execute("SELECT gid FROM deleted_goals")]
+    finally:
+        conn.close()
+
+
+def clear_deletions(gids: list[str]):
+    if not gids:
+        return
+    conn = _connect()
+    try:
+        with conn:
+            conn.executemany("DELETE FROM deleted_goals WHERE gid=?", [(g,) for g in gids])
+    finally:
+        conn.close()
+
+
 def delete_goal(gid: str) -> bool:
     """局部删除单个 Goal，不做全量快照覆盖（与 update_goal 同理）。
 
@@ -357,6 +381,8 @@ def delete_goal(gid: str) -> bool:
                 del goals[gid]
                 conn.execute("UPDATE nodes SET goals=? WHERE node_id=?",
                              (json.dumps(goals, ensure_ascii=False), nid))
+                conn.execute("INSERT OR REPLACE INTO deleted_goals VALUES (?,?)",
+                             (gid, datetime.now().isoformat()))
                 return True
         return False
     finally:

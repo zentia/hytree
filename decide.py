@@ -44,6 +44,7 @@ SYSTEM_PROMPT = (
     '{"action":"assign"}\n'
     '{"action":"refine"}\n'
     '{"action":"exec","node":"叶子节点名"}\n'
+    '{"action":"prune","node":"空节点名"}\n'
     '{"action":"idle"}\n'
     "\n【约束】\n"
     "- merge 只用于两个游离根节点催生新父；absorb 把游离节点收编进已有父。\n"
@@ -52,6 +53,8 @@ SYSTEM_PROMPT = (
     "- assign 用于出现未指派规格的子模型时（父的唯一决定权）。\n"
     "- refine 用于存在反哺建议、需子模型自行决定是否采纳时。\n"
     "- exec 用于存在 pending 目标、需要真正执行时。\n"
+    "- prune 只用于【没有任何具体目标】的空节点（父节点仅含归类目标也算空）；"
+    "父节点被清理时子节点变为游离根节点，后续仍由你决定归类。绝不对仍有目标的节点执行 prune。\n"
     "- plant 极少使用，只能挂子/叶子节点，父节点不承接执行目标。\n"
     "- 优先做最推进运转目标的一步：有未指派先 assign，有游离节点先归类，"
     "有 pending 目标可 exec，有反哺建议可 refine；都无事可做时选 idle。\n"
@@ -106,7 +109,9 @@ def _render_compact(lines, node, depth, pending):
     abs_ = node.data.get("_abstraction")
     category = f" <{abs_.category}>" if abs_ else ""
     spec = f" [{node.model or '未指派'}]" if node.layer == 0 else ""
-    lines.append(f"{pad}{node.node_id}{spec}{category}")
+    real_goals = [g for gid, g in node.goals.items() if not gid.startswith("_")]
+    empty = " <空节点>" if not real_goals else ""
+    lines.append(f"{pad}{node.node_id}{spec}{category}{empty}")
     for gid, g in node.goals.items():
         if gid.startswith("_"):
             continue
@@ -185,6 +190,12 @@ def apply_action(tree: Tree, action: dict) -> str:
         done = executor.execute_all(tree)
         return f"执行 {len(done)} 个待办目标"
 
+    if kind == "prune":
+        node = action.get("node")
+        if node in tree.nodes:
+            return tree.prune(node)
+        return f"prune 无效：{node} 不存在"
+
     if kind == "idle":
         return "空闲，无需动作"
 
@@ -230,11 +241,14 @@ def _merge_external_changes(tree: Tree):
     避免全量 save 把用户动作覆盖掉或把已删目标写回来。
     """
     fresh = store.load()
-    existing = {gid for n in fresh.nodes.values() for gid in n.goals}
-    for nid, node in tree.nodes.items():
+    # 只用显式删除记录判断，绝不靠"库里不存在该 gid"推断——
+    # 并发全量 save / 局部更新交错时后者会把整树目标误判为已删除。
+    deletions = set(store.recent_deletions())
+    for node in tree.nodes.values():
         for gid in list(node.goals.keys()):
-            if not gid.startswith("_") and gid not in existing:
+            if not gid.startswith("_") and gid in deletions:
                 del node.goals[gid]
+    for nid, node in tree.nodes.items():
         fn = fresh.nodes.get(nid)
         if fn is None:
             continue
@@ -246,11 +260,13 @@ def _merge_external_changes(tree: Tree):
                 g.status = fg.status
                 g.result = fg.result
                 g.success_criteria = fg.success_criteria
+    return list(deletions)
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
-    _merge_external_changes(tree)
+    handled = _merge_external_changes(tree)
     store.save(tree)
+    store.clear_deletions(handled)   # 只清本次已合并的，避免误删竞态新增的记录
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0
     calls = api_calls() - c0

@@ -412,6 +412,26 @@ class Tree:
         self.decide_models(new_parent)
         return True
 
+    def prune(self, node_id: str) -> str:
+        """清理空节点（没有任何具体目标的节点）。
+
+        父节点被清理时，子节点按"断裂可存活"变为游离根节点，
+        后续由模型自主决定 absorb / merge 归类，不由代码指定去向。
+        """
+        if node_id not in self.nodes:
+            return f"节点 {node_id} 不存在"
+        node = self.nodes[node_id]
+        if any(not gid.startswith("_") for gid in node.goals):
+            return f"{node_id} 仍有目标，不可清理"
+        orphans = self.detach(node_id)
+        if node.parent is not None and node in node.parent.children:
+            node.parent.children.remove(node)
+        for o in orphans:
+            if o not in self.roots:
+                self.roots.append(o)
+        tail = f"，{len(orphans)} 个子节点变为游离" if orphans else ""
+        return f"清理空节点 {node_id}{tail}"
+
     def render(self) -> str:
         lines = []
         for r in self.roots:
