@@ -238,18 +238,26 @@ async function verdict(gid, action, btn) {
 
 let _executing = false;
 
-async function runExec(body, label) {
-  if (_executing) return;
+async function runExec(body, label, btn) {
+  if (_executing) return;   // 已有执行在跑：直接忽略，不改任何按钮文字
   _executing = true;
   const hint = $("exec-hint");
   hint.className = "hint";
-  hint.textContent = `正在执行 ${label} …（工具循环最多 6 轮，可能耗时数分钟，请勿关闭页面）`;
-  document.querySelectorAll("button").forEach(b => {
-    if (b.textContent === "执行" || b.id === "exec-all") b.disabled = true;
-  });
-  let r;
+  const t0 = Date.now();
+  const tick = () => {
+    hint.textContent = `正在执行 ${label} … 已用时 ${Math.round((Date.now()-t0)/1000)}s`
+      + "（工具循环最多 6 轮，可能耗时数分钟，请勿关闭页面）";
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  // 先收集再改文字：否则触发按钮已变"执行中…"就匹配不到、不会被禁用
+  const execBtns = [...document.querySelectorAll("button")].filter(b =>
+    b.textContent === "执行" || b.id === "exec-all");
+  const olds = execBtns.map(b => b.textContent);
+  execBtns.forEach(b => { b.disabled = true; });
+  if (btn) btn.textContent = "执行中…";
   try {
-    r = await api("/api/exec", body);
+    const r = await api("/api/exec", body);
     hint.className = "hint done";
     hint.textContent = r.count
       ? `已执行 ${r.count} 个目标：${Object.keys(r.done || {}).join(", ")}。结果请查看「待验收」或「执行失败」区。`
@@ -258,20 +266,15 @@ async function runExec(body, label) {
     hint.className = "hint err";
     hint.textContent = "执行请求失败：" + e;
   } finally {
+    clearInterval(timer);
+    execBtns.forEach((b, i) => { b.disabled = false; b.textContent = olds[i]; });
     _executing = false;
     refresh();
   }
 }
 
-function execGoal(nid, btn) {
-  const old = btn.textContent; btn.textContent = "执行中…";
-  runExec({node: nid}, nid).finally(() => { btn.textContent = old; });
-}
-
-function execAll(btn) {
-  const old = btn.textContent; btn.textContent = "执行中…";
-  runExec({}, "全部待办").finally(() => { btn.textContent = old; });
-}
+function execGoal(nid, btn) { return runExec({node: nid}, nid, btn); }
+function execAll(btn) { return runExec({}, "全部待办", btn); }
 
 async function delGoal(gid, btn) {
   if (!confirm("确认删除目标 " + gid + " ？此操作不可撤销。")) return;
