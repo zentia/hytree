@@ -28,6 +28,8 @@ USAGE = """用法：
   python -u agent.py exec [node_id]        # 执行待办目标（不指定则执行全部叶子）
   python -u agent.py results               # 查看执行结果与量化建议
   python -u agent.py tools                 # 查看子模型可用工具
+  python -u agent.py goals                  # 列出全部目标
+  python -u agent.py delete <goal_id>       # 删除目标
   python -u agent.py accept <goal_id>      # 发起方验收通过
   python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
   python -u agent.py start                 # 启动服务并进入交互式会话（推荐）
@@ -191,6 +193,13 @@ def main():
     elif cmd == "tools":
         print(f"workspace: {tools.workspace()}\n")
         print(tools.describe())
+    elif cmd == "goals":
+        import web
+        for x in web.all_goals():
+            print(f"  {x['gid']}@{x['nid']} [{x['status']}] {x['intent'][:70]}")
+    elif cmd == "delete" and len(args) >= 2:
+        import web
+        print(f"{args[1]} 已删除" if web.delete(args[1])["ok"] else f"{args[1]} 不存在")
     elif cmd == "accept" and len(args) >= 2:
         cmd_verdict(args[1], True)
     elif cmd == "reject" and len(args) >= 2:

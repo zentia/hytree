@@ -22,6 +22,7 @@ HELP = """命令：
   r              查看执行结果与待验收项（带序号）
   a <序号>       验收通过        j <序号>  验收拒绝（回到 pending）
   x <序号>       重试执行失败项
+  g              列出全部目标      d <序号>  删除目标
   t              树结构          l        最近日志
   h              帮助            q        退出并停止服务
 """
@@ -119,6 +120,28 @@ def cmd_verdict(arg: str, order: list[str], accept: bool):
           else f"{gid} 状态不允许该操作")
 
 
+def cmd_goals() -> list[str]:
+    import web
+    goals = web.all_goals()
+    if not goals:
+        print("树中没有目标")
+        return []
+    print(f"全部目标 {len(goals)} 项：")
+    for i, x in enumerate(goals, 1):
+        print(f"  [{i}] {x['intent'][:66]}  ({x['gid']}@{x['nid']} [{x['status']}])")
+    print("  d <序号> 删除")
+    return [x["gid"] for x in goals]
+
+
+def cmd_delete(arg: str, goal_order: list[str]):
+    if not arg.isdigit() or not (1 <= int(arg) <= len(goal_order)):
+        print("序号无效，先输入 g 查看全部目标")
+        return
+    import web
+    gid = goal_order[int(arg) - 1]
+    print(f"{gid} 已删除" if web.delete(gid)["ok"] else f"{gid} 不存在")
+
+
 def cmd_log():
     rows = store.recent_service_log(10)
     for r in rows:
@@ -134,6 +157,7 @@ def main():
     print("hytree 已启动。" + "  输入 h 看命令，q 退出。")
     order: list[str] = []
     retry_order: list[str] = []
+    goal_order: list[str] = []
     while True:
         try:
             line = input("\n> ").strip()
@@ -164,6 +188,10 @@ def main():
                 gid = retry_order[int(arg) - 1]
                 web.verdict(gid, "retry")
                 print(f"{gid} 已放回待办，等待重新执行")
+        elif cmd in ("g", "goals"):
+            goal_order = cmd_goals()
+        elif cmd in ("d", "delete"):
+            cmd_delete(arg, goal_order)
         elif cmd in ("t", "tree"):
             print(render_state(store.load()))
         elif cmd in ("l", "log"):

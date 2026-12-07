@@ -85,6 +85,22 @@ VERDICT_FIELDS = {
 }
 
 
+def all_goals(tree=None) -> list[dict]:
+    """全量目标清单（含 pending / accepted），供控制台管理与删除。"""
+    t = tree if tree is not None else store.load()
+    out = []
+    for nid, node in t.nodes.items():
+        for gid, g in node.goals.items():
+            if gid.startswith("_"):
+                continue
+            out.append({"gid": gid, "nid": nid, "intent": g.intent, "status": g.status})
+    return out
+
+
+def delete(gid: str) -> dict:
+    return {"ok": store.delete_goal(gid), "gid": gid}
+
+
 def verdict(gid: str, action: str) -> dict:
     """局部更新，不动其它节点，避免与决策步的全量 save 互相覆盖。"""
     spec = VERDICT_FIELDS.get(action)

@@ -167,6 +167,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/results":
             self._send(web.results_payload(store.load()))
             return
+        if self.path == "/api/goals":
+            self._send({"goals": web.all_goals()})
+            return
         if self.path == "/status":
             self._send({
                 "running": _running.is_set(), "paused": _paused.is_set(),
@@ -206,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             with _events_lock:
                 _events.append(intent)
             self._send({"ok": True, "intent": intent, "queued": len(_events)})
+        elif self.path == "/api/delete":
+            self._send(web.delete(body.get("gid", "")))
         elif self.path == "/api/verdict":
             r = web.verdict(body.get("gid", ""), body.get("action", ""))
             self._send(r, 200 if r.get("ok") else 400)

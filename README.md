@@ -56,6 +56,8 @@ python -u agent.py refine                     # 子模型自行决定是否采�
 python -u agent.py exec [node_id]             # 执行待办目标（不指定则执行全部叶子）
 python -u agent.py tools                      # 查看子模型可用工具
 python -u agent.py results                   # 查看执行结果与量化建议
+python -u agent.py goals                     # 列出全部目标
+python -u agent.py delete <goal_id>           # 删除目标
 python -u agent.py accept <goal_id>           # 发起方验收通过
 python -u agent.py reject <goal_id>           # 验收拒绝（目标回到 pending）
 python -u agent.py serve                      # 启动常驻服务（P1）
@@ -64,8 +66,8 @@ python -u agent.py cache [clear]              # 查看归纳缓存条数 / 清�
 python -u agent.py reset                      # 清空
 
 # 常驻服务接口：GET / (控制台) /status /tree /log /runs /budget
-#                     /api/overview /api/results
-#              POST /add {"intent":"..."} /api/verdict /step /pause /resume /shutdown
+#                     /api/overview /api/results /api/goals
+#              POST /add {"intent":"..."} /api/verdict /api/delete /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
 ```
@@ -115,7 +117,10 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 顶部指标：节点/父、待办、待验收、执行失败、今日调用与异常线；状态徽章显示运行中/决策中/暂停/熔断
 - 投喂框：回车或点按钮投递事件
 - 左列：结构化模型树（嵌套渲染，含规格、归类、目标状态）+ 最近日志
-- 右列：待验收列表（通过/拒绝按钮）、执行失败列表（重试按钮）
+- 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态
+- 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
+
+**删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），并纳入 `decide._merge_external_changes`：决策步提交前会把库里已删除的目标从快照中移除，避免长决策步把已删目标写回来。
 
 后端只做数据聚合：`web.py` 提供 `overview`/`results_payload`/`verdict`，`service.py` 托管 `web/index.html` 并暴露 `GET /api/overview`、`GET /api/results`、`POST /api/verdict`。不含任何决策逻辑。
 
@@ -132,6 +137,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `r` | 结果列表：**待验收项带序号** + 单独列出执行失败项 |
 | `a <序号>` / `j <序号>` | 验收通过 / 拒绝（回到 pending） |
 | `x <序号>` | 重试执行失败项 |
+| `g` / `d <序号>` | 列出全部目标 / 按序号删除目标 |
 | `t` / `l` / `h` / `q` | 树结构 / 最近日志 / 帮助 / 退出并停服务 |
 
 `assign`/`abstract`/`refine`/`grow` 这些动作服务会自主选择，日常无需手动调用；`serve`、`models`、`cache`、`tools` 等保留为高级命令。

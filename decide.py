@@ -222,14 +222,19 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 
 
-def _merge_verdict_states(tree: Tree):
-    """提交前合并用户在决策步期间做出的验收/拒绝/重试。
+def _merge_external_changes(tree: Tree):
+    """提交前合并用户在决策步期间做出的局部改动（验收/拒绝/重试/删除）。
 
     决策步持有开始时的快照；用户通过 Web/REPL/CLI 的局部更新只改单个 Goal。
-    这里把库里更新的状态合并回快照，避免全量 save 把用户动作覆盖掉。
+    这里把库里更新的状态合并回快照，并把已删除的目标从快照中移除，
+    避免全量 save 把用户动作覆盖掉或把已删目标写回来。
     """
     fresh = store.load()
+    existing = {gid for n in fresh.nodes.values() for gid in n.goals}
     for nid, node in tree.nodes.items():
+        for gid in list(node.goals.keys()):
+            if not gid.startswith("_") and gid not in existing:
+                del node.goals[gid]
         fn = fresh.nodes.get(nid)
         if fn is None:
             continue
@@ -244,7 +249,7 @@ def _merge_verdict_states(tree: Tree):
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
-    _merge_verdict_states(tree)
+    _merge_external_changes(tree)
     store.save(tree)
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0

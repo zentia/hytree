@@ -342,6 +342,27 @@ def update_goal(gid: str, expected: set[str] | None = None, **fields) -> bool:
         conn.close()
 
 
+def delete_goal(gid: str) -> bool:
+    """局部删除单个 Goal，不做全量快照覆盖（与 update_goal 同理）。
+
+    只删目标，保留节点；空节点由模型自主决定是否收编/归类。
+    """
+    conn = _connect()
+    try:
+        with conn:
+            for nid, goals_json in conn.execute("SELECT node_id, goals FROM nodes").fetchall():
+                goals = json.loads(goals_json)
+                if gid not in goals:
+                    continue
+                del goals[gid]
+                conn.execute("UPDATE nodes SET goals=? WHERE node_id=?",
+                             (json.dumps(goals, ensure_ascii=False), nid))
+                return True
+        return False
+    finally:
+        conn.close()
+
+
 def today_api_calls() -> int:
     """今日累计 API 调用数（基于 service_log，跨进程/重启持久）。"""
     conn = _connect()
