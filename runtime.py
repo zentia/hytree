@@ -1,0 +1,78 @@
+"""
+hytree 子模型 runtime（承载基础设施层）—— tool-use 循环。
+
+用"纯文本 JSON 工具协议"，不依赖模型原生 function calling，
+因此对 hy4 / hy4-flash 都可靠。流程：
+  模型输出 JSON 工具调用 → runtime 执行 → 结果回填 → 下一轮，
+直到模型输出 {"action":"final","content":"..."} 或达到 max_steps。
+
+max_steps / 超时属于基础设施层的熔断，不参与树的生长逻辑。
+"""
+
+from __future__ import annotations
+
+import json
+from hunyuan import child_client
+import tools
+
+
+SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身、发挥最大能力、对结果负责。
+你可以使用工具来真正完成任务（而不是只给建议）。
+
+【可用工具】
+{tools}
+
+【输出协议】只输出一个 JSON，不要输出其他文字：
+需要调用工具时：{{"action":"call","tool":"工具名","args":{{...}}}}
+可以直接给出最终结论时：{{"action":"final","content":"最终答案"}}
+
+规则：
+- 需要真实数据/执行结果时，必须调用工具，不要编造。
+- 每次只调用一个工具；工具结果会回填给你，再决定下一步。
+- 最终答案应具体、完整、可执行。"""
+
+
+def _parse(raw: str) -> dict | None:
+    try:
+        start = raw.index("{")
+        end = raw.rindex("}") + 1
+        return json.loads(raw[start:end])
+    except (ValueError, json.JSONDecodeError):
+        return None
+
+
+def run(goal: str, model: str, scope: list[str] | None = None,
+        max_steps: int = 6, verbose: bool = False) -> tuple[str, list[str]]:
+    """执行一个目标，返回 (最终结论, 工具轨迹)。
+
+    model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
+    """
+    client = child_client(model)
+    system = SYSTEM_TEMPLATE.format(tools=tools.describe())
+    history = [f"目标：{goal}"]
+    if scope:
+        history.append(f"边界：{scope}")
+    trace: list[str] = []
+
+    for step in range(1, max_steps + 1):
+        user = "\n\n".join(history)
+        raw = client.chat(system, user)
+        action = _parse(raw)
+        if action is None:
+            # 模型没按协议输出 → 视为直接给出最终答案
+            if verbose:
+                print(f"  [step {step}] 非协议输出，作为最终答案")
+            return raw, trace
+        if action.get("action") == "final":
+            if verbose:
+                print(f"  [step {step}] final")
+            return action.get("content", ""), trace
+        name = action.get("tool", "")
+        args = action.get("args") or {}
+        result = tools.execute(name, args, {"model": model})
+        line = f"step {step}: {name}({args}) → {result[:160]}"
+        trace.append(line)
+        if verbose:
+            print(f"  [{line}]")
+        history.append(f"你调用了 {name}({json.dumps(args, ensure_ascii=False)})，结果：\n{result[:3000]}")
+    return "达到工具调用轮数上限，未能给出最终结论", trace

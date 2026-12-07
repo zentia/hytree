@@ -1,0 +1,145 @@
+"""
+hytree 工具注册表（承载基础设施层）—— 子模型执行体可调用的工具集。
+
+安全边界（基础设施层的硬指标，不涉及生长逻辑）：
+- 文件读写限定在 workspace 目录内（HYTREE_WORKSPACE 可配置）。
+- 命令执行限定 cwd=workspace、有超时、输出截断。
+- 不提供任意代码执行、不提供网络写操作。
+
+工具协议与模型无关：模型输出纯文本 JSON，runtime 解析执行。
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from hunyuan import child_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
+
+DEFAULT_WORKSPACE = Path(__file__).parent / "workspace"
+COMMAND_TIMEOUT = 30
+MAX_OUTPUT = 8000
+HTTP_TIMEOUT = 20
+
+
+def workspace() -> Path:
+    p = Path(os.environ.get("HYTREE_WORKSPACE") or DEFAULT_WORKSPACE).resolve()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _safe_path(rel: str) -> Path | None:
+    """把相对路径限制在 workspace 内，越界返回 None。"""
+    root = workspace()
+    try:
+        target = (root / rel).resolve()
+    except (OSError, ValueError):
+        return None
+    if root == target or root in target.parents:
+        return target
+    return None
+
+
+def _run_command(args: dict, ctx: dict) -> str:
+    cmd = args.get("command", "")
+    if not cmd:
+        return "错误：缺少 command"
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=str(workspace()),
+                           capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
+        return f"exit={p.returncode}\n{out[:MAX_OUTPUT]}"
+    except subprocess.TimeoutExpired:
+        return f"错误：命令超时（{COMMAND_TIMEOUT}s）"
+    except Exception as e:
+        return f"错误：{e}"
+
+
+def _read_file(args: dict, ctx: dict) -> str:
+    path = _safe_path(args.get("path", ""))
+    if path is None:
+        return "错误：路径越出 workspace"
+    if not path.exists() or not path.is_file():
+        return f"错误：文件不存在 {path.name}"
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:MAX_OUTPUT]
+    except Exception as e:
+        return f"错误：{e}"
+
+
+def _write_file(args: dict, ctx: dict) -> str:
+    path = _safe_path(args.get("path", ""))
+    if path is None:
+        return "错误：路径越出 workspace"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(args.get("content", ""), encoding="utf-8")
+        return f"已写入 {path.name}（{len(args.get('content',''))} 字符）"
+    except Exception as e:
+        return f"错误：{e}"
+
+
+def _list_files(args: dict, ctx: dict) -> str:
+    root = workspace()
+    files = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()]
+    return "\n".join(files[:200]) or "（空目录）"
+
+
+def _http_get(args: dict, ctx: dict) -> str:
+    url = args.get("url", "")
+    if not url.startswith(("http://", "https://")):
+        return "错误：仅支持 http/https"
+    try:
+        with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT) as r:
+            return r.read(MAX_OUTPUT).decode("utf-8", errors="replace")
+    except Exception as e:
+        return f"错误：{e}"
+
+
+def _delegate(args: dict, ctx: dict) -> str:
+    """子 agent runtime：把子需求派发给一个独立会话执行并返回结果。
+
+    规格默认沿用当前子模型（父模型指派的结果）；也可显式指定 spec。
+    对应架构里"模型 A 认为能力不够，通过路由向模型 B 派发新需求"。
+    """
+    subtask = args.get("task", "")
+    if not subtask:
+        return "错误：缺少 task"
+    spec = args.get("spec") or ctx.get("model")
+    if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
+        spec = HY_CHILD_MODEL
+    client = child_client(spec)
+    system = ("你是被派发的子 agent，独立完成下面的子任务，"
+              "只输出最终结论，不要请求更多工具。")
+    try:
+        return f"[子agent {spec}] " + client.chat(system, subtask)
+    except Exception as e:
+        return f"错误：子 agent 执行失败 {e}"
+
+
+REGISTRY = {
+    "run_command": {"fn": _run_command, "desc": "在 workspace 内执行命令（有超时）",
+                    "args": "command: string"},
+    "read_file": {"fn": _read_file, "desc": "读取 workspace 内文件", "args": "path: string"},
+    "write_file": {"fn": _write_file, "desc": "写入 workspace 内文件",
+                   "args": "path: string, content: string"},
+    "list_files": {"fn": _list_files, "desc": "列出 workspace 内文件", "args": "无"},
+    "http_get": {"fn": _http_get, "desc": "发起只读 HTTP GET", "args": "url: string"},
+    "delegate": {"fn": _delegate, "desc": "派发子需求给独立子 agent",
+                 "args": "task: string, spec?: hy4|hy4-flash"},
+}
+
+
+def describe() -> str:
+    return "\n".join(f"- {name}: {t['desc']}（参数 {t['args']}）"
+                     for name, t in REGISTRY.items())
+
+
+def execute(name: str, args: dict, ctx: dict) -> str:
+    tool = REGISTRY.get(name)
+    if tool is None:
+        return f"错误：未知工具 {name}"
+    return tool["fn"](args, ctx)

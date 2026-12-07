@@ -14,6 +14,7 @@ from store import load, save, mutate, list_runs, get_run_history
 from grow import grow, render_state
 from hunyuan import abstract_client, child_client
 import executor
+import tools
 
 USAGE = """用法：
   python -u agent.py add "目标描述"        # 需求者投喂一个新目标
@@ -24,6 +25,7 @@ USAGE = """用法：
   python -u agent.py assign                # 让所有父模型行使决定权，指派子模型规格
   python -u agent.py exec [node_id]        # 执行待办目标（不指定则执行全部叶子）
   python -u agent.py results               # 查看执行结果与量化建议
+  python -u agent.py tools                 # 查看子模型可用工具
   python -u agent.py accept <goal_id>      # 发起方验收通过
   python -u agent.py reject <goal_id>      # 验收拒绝（目标回到 pending）
   python -u agent.py reset                 # 清空树
@@ -167,6 +169,9 @@ def main():
         cmd_exec(args[1] if len(args) >= 2 else None)
     elif cmd == "results":
         cmd_results()
+    elif cmd == "tools":
+        print(f"workspace: {tools.workspace()}\n")
+        print(tools.describe())
     elif cmd == "accept" and len(args) >= 2:
         cmd_verdict(args[1], True)
     elif cmd == "reject" and len(args) >= 2:

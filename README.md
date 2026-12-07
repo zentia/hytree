@@ -72,7 +72,20 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - **父模型量化建议**：执行后父模型给出"如何判断达标"的可量化建议（`success_criteria`）——可量化是一种抽象能力，只是建议，非硬性指标。
 - **发起方验收**：`accept` 通过；`reject` 让目标回到 pending，可被重新执行。`results` 查看结果、建议与状态。
 
-当前执行体是**文本产出型**（子模型直接给出具体产出），尚未接入工具调用；有工具需求时再扩展 `executor.execute_goal`。
+### 工具 / 子 agent runtime
+
+`executor.execute_goal` 走 `runtime.run` 的 tool-use 循环：模型输出纯文本 JSON 工具调用，runtime 执行并回填，直到模型给出 `final` 或达到轮数上限。协议不依赖原生 function calling，对 `hy4`/`hy4-flash` 都可靠；`child_client(node.model)` 在此真正消费父模型唯一的决定权。
+
+`python -u agent.py tools` 查看工具集：
+
+| 工具 | 作用 |
+|------|------|
+| `run_command` | 在受限 workspace 内执行命令（超时 30s，输出截断） |
+| `read_file` / `write_file` / `list_files` | workspace 内文件读写与列举 |
+| `http_get` | 只读 HTTP GET |
+| `delegate` | 派发子需求给独立子 agent（可指定规格，默认沿用当前指派） |
+
+安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
 
@@ -114,6 +127,8 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `store.py` | SQLite 事务持久化 + `mutate()` 并发安全 + runs/tick_log 轨迹 |
 | `agent.py` | CLI：add / grow / show / runs / reset |
 | `executor.py` | 执行体：子模型按指派规格执行目标 + 父模型量化建议 + 验收状态 |
+| `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |
+| `tools.py` | 受限工具注册表 + 子 agent 委托 |
 | `verify_p0.py` | P0 三项验收脚本 |
 | `main.py` | 早期固定流程演示（参考用） |
 

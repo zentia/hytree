@@ -19,22 +19,15 @@ from typing import Optional
 from protocol import Goal, Node
 from core import Tree
 from hunyuan import child_client, HY_CHILD_MODEL
+import runtime
 
 
-def execute_goal(node: Node, goal: Goal) -> str:
-    """用该子模型被指派的规格执行单个目标，返回结果文本。"""
-    client = child_client(node.model)
-    category = ""
-    abs_ = node.data.get("_abstraction")
-    if abs_:
-        category = f"\n你所属的归类是：{abs_.category}"
-    system = (
-        "你是模型树中的子模型，负责聚焦事务本身、发挥最大能力、对结果负责。"
-        "请直接完成下面的目标，给出具体、可执行、完整的产出。"
-        f"{category}"
-    )
-    user = f"目标：{goal.intent}" + (f"\n边界：{goal.scope}" if goal.scope else "")
-    return client.chat(system, user)
+def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str]]:
+    """用该子模型被指派的规格执行单个目标，返回 (结果, 工具轨迹)。
+
+    走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
+    """
+    return runtime.run(goal.intent, node.model, goal.scope)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
@@ -67,7 +60,10 @@ def execute_node(tree: Tree, node_id: str) -> dict:
     for gid, goal in node.goals.items():
         if gid.startswith("_") or goal.status != "pending":
             continue
-        goal.result = execute_goal(node, goal)
+        result, trace = execute_goal(node, goal)
+        goal.result = result
+        if trace:
+            goal.result += "\n\n[工具轨迹]\n" + "\n".join(trace)
         goal.status = "executed"
         parent = node.parent
         if parent is not None:

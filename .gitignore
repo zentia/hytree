@@ -3,5 +3,6 @@ tree.json
 hytree.db
 hytree.db-wal
 hytree.db-shm
+workspace/
 __pycache__/
 *.pyc
