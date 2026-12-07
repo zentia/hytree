@@ -317,6 +317,18 @@ def clear_cache():
         conn.close()
 
 
+def today_api_calls() -> int:
+    """今日累计 API 调用数（基于 service_log，跨进程/重启持久）。"""
+    conn = _connect()
+    try:
+        return conn.execute(
+            "SELECT COALESCE(SUM(api_calls),0) FROM service_log "
+            "WHERE substr(ts,1,10)=?", (datetime.now().strftime("%Y-%m-%d"),)
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+
 def cache_size() -> int:
     conn = _connect()
     try:

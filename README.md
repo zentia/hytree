@@ -61,9 +61,10 @@ python -u agent.py status                     # 查看常驻服务状态与指�
 python -u agent.py cache [clear]              # 查看归纳缓存条数 / 清空（P3）
 python -u agent.py reset                      # 清空
 
-# 常驻服务接口：GET /status /tree /log /runs
+# 常驻服务接口：GET /status /tree /log /runs /budget
 #              POST /add {"intent":"..."} /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
+#      HYTREE_DAILY_CALL_LIMIT=500（单日 API 调用上限，0=不限）
 ```
 
 - **需求者/发起方**通过 `add` 投喂目标；树状态持久化在 SQLite（`hytree.db`，已 gitignore），首次运行自动从旧 `tree.json` 迁移。默认 DELETE journal 模式，`HYTREE_WAL=1` 可开启 WAL（规模化时再用）。
@@ -110,7 +111,9 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 自主决策逻辑统一在 `decide.py`：动作集从"只管生长"扩展为**整棵树自主运转**——生长类（`merge`/`absorb`/`rebalance`/`plant`）、抽象类（`abstract`/`assign`/`refine`）、执行类（`exec`）、空闲（`idle`）。验收仍留给发起方，不进动作集。`grow.py` 改为薄封装，CLI 与常驻服务共用同一套决策逻辑。
 
-结构化日志与指标落 `service_log`（步数、实际 API 调用数、耗时），`GET /log`、`agent.py status` 可查。调度间隔、超时、暂停/恢复、熔断是承载层硬指标；"下一步做什么"仍完全由模型决定。
+结构化日志与指标落 `service_log`（步数、实际 API 调用数、耗时、prompt 长度），`GET /log`、`agent.py status` 可查。
+
+**成本熔断**：`HYTREE_DAILY_CALL_LIMIT`（默认 500，0=不限）按 `service_log` 统计今日累计 API 调用数，在决策步开始前检查；超限暂停调度、不写噪声日志、投喂仍可入队，次日自动解除，`GET /budget` 可查，`/step` 超限返回 429。调度间隔、超时、暂停/恢复、熔断都是承载层硬指标，"下一步做什么"及"一轮内做几次抽象判断"仍完全由模型决定。
 
 ## 缓存与批量归纳（P3）
 

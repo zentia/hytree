@@ -35,7 +35,15 @@ _busy = threading.Event()
 _steps = {"n": 0, "skipped": 0}
 _last = {"state": None, "action": None}
 IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
+# 成本熔断（承载层）：单日累计 API 调用上限，0 = 不限。
+# 只在决策步开始前检查，不限制模型一轮内做几次抽象判断。
+DAILY_LIMIT = int(os.environ.get("HYTREE_DAILY_CALL_LIMIT", "500"))
+_budget_halted = threading.Event()
 _started = datetime.now().isoformat()
+
+
+def _budget_exceeded() -> bool:
+    return DAILY_LIMIT > 0 and store.today_api_calls() >= DAILY_LIMIT
 
 
 def _drain_events():
@@ -57,6 +65,9 @@ def _drain_events():
 
 def _step():
     """一个可调度单元：消费事件 → 加载最新树 → 单步自主决策 → 持久化。"""
+    if _budget_exceeded():
+        _budget_halted.set()
+        raise RuntimeError(f"成本熔断：今日累计 API 调用已达上限 {DAILY_LIMIT}")
     with _lock:
         _busy.set()
         try:
@@ -75,6 +86,14 @@ def _step():
 
 def _scheduler():
     while _running.is_set():
+        # 次日额度自动恢复；熔断期间不写噪声日志、不触达 API
+        if _budget_halted.is_set():
+            if not _budget_exceeded():
+                _budget_halted.clear()
+                print("[budget] 新的一天，成本熔断自动解除", flush=True)
+            else:
+                _running.wait(INTERVAL)
+                continue
         # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step 里串行
         if not _paused.is_set():
             try:
@@ -114,11 +133,16 @@ class Handler(BaseHTTPRequestHandler):
                 "steps": _steps["n"], "skipped": _steps["skipped"],
                 "busy": _busy.is_set(),
                 "pending_events": len(_events), "stats": store.service_stats(),
+                "budget": {"limit": DAILY_LIMIT, "today_calls": store.today_api_calls(),
+                           "halted": _budget_halted.is_set()},
             })
         elif self.path == "/tree":
             self._send({"tree": render_state(store.load())})
         elif self.path == "/log":
             self._send({"log": store.recent_service_log(30)})
+        elif self.path == "/budget":
+            self._send({"limit": DAILY_LIMIT, "today_calls": store.today_api_calls(),
+                        "halted": _budget_halted.is_set()})
         elif self.path == "/runs":
             self._send({"runs": store.list_runs()})
         else:
@@ -142,8 +166,11 @@ class Handler(BaseHTTPRequestHandler):
                 _events.append(intent)
             self._send({"ok": True, "intent": intent, "queued": len(_events)})
         elif self.path == "/step":
-            r = _step()
-            self._send({"ok": True, "step": r})
+            try:
+                r = _step()
+                self._send({"ok": True, "step": r})
+            except RuntimeError as e:
+                self._send({"ok": False, "error": str(e)}, 429)
         elif self.path == "/pause":
             _paused.set()
             self._send({"paused": True})
