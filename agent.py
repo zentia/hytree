@@ -12,12 +12,14 @@ import sys
 from protocol import Goal
 from store import load, save, mutate, list_runs, get_run_history
 from grow import grow, render_state
+from hunyuan import abstract_client, child_client
 
 USAGE = """用法：
   python -u agent.py add "目标描述"        # 需求者投喂一个新目标
   python -u agent.py grow [max_ticks]      # 让树自主生长（默认 12 轮，支持断点续跑）
   python -u agent.py show                  # 查看当前树
   python -u agent.py runs                  # 查看生长 run 与决策轨迹
+  python -u agent.py models                # 查看角色 → 模型分层
   python -u agent.py reset                 # 清空树
 """
 
@@ -64,6 +66,14 @@ def cmd_runs():
             print(f"  tick {h['tick']}: {h['action']} → {h['msg']}")
 
 
+def cmd_models():
+    a, c = abstract_client(), child_client()
+    print("角色 → 模型分层（父抽象 / 子具象）")
+    print(f"  父模型/抽象层 (归类/抽共性/约束/调权/裁决/生长决策): {a.model}")
+    print(f"  子模型/执行层 (聚焦事务本身，P2 执行体使用):        {c.model}")
+    print(f"  端点: {a.base_url}")
+
+
 def cmd_reset():
     from core import Tree
     save(Tree())
@@ -84,6 +94,8 @@ def main():
         cmd_show()
     elif cmd == "runs":
         cmd_runs()
+    elif cmd == "models":
+        cmd_models()
     elif cmd == "reset":
         cmd_reset()
     else:

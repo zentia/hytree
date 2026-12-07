@@ -30,13 +30,14 @@ LEGACY_JSON = Path(__file__).parent / "tree.json"
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), timeout=10)
     conn.execute("PRAGMA busy_timeout=10000")
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.OperationalError:
-        # 两个进程同时首次初始化 DB 时，切换 WAL 会竞争失败并报 readonly。
-        # 回退默认 journal 模式：事务安全由 BEGIN IMMEDIATE + busy_timeout 保证，
-        # WAL 只是读写并发优化，非必需。
-        pass
+    # 默认 DELETE 模式：事务原子性与并发安全由 BEGIN IMMEDIATE + busy_timeout 保证。
+    # WAL 只是读写并发优化，且在 Windows 上两进程首次建库时会竞争失败（readonly），
+    # 属 P1/P3 规模化范畴，故设为可选（HYTREE_WAL=1）。
+    if os.environ.get("HYTREE_WAL") == "1":
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
     _ensure_schema(conn)
     return conn
 

@@ -49,6 +49,27 @@ def _load_env() -> dict[str, str]:
     return env
 
 
+def _config(key: str, default: str) -> str:
+    return os.environ.get(key) or _load_env().get(key, default)
+
+
+# 角色 → 模型 的分层（对应《模型设计.md》"父抽象、子具象"）：
+#   父模型 / 抽象层 = hy4-flash（轻量，做归类/抽共性/约束/调权/裁决）
+#   子模型 / 执行层 = hy4      （完整能力，聚焦事务本身，P2 执行体使用）
+HY_ABSTRACT_MODEL = "hy4-flash"
+HY_CHILD_MODEL = "hy4"
+
+
+def abstract_client(**kwargs) -> "HunyuanClient":
+    """父模型/抽象层客户端（hy4-flash）。"""
+    return HunyuanClient(model=_config("HY_ABSTRACT_MODEL", HY_ABSTRACT_MODEL), **kwargs)
+
+
+def child_client(**kwargs) -> "HunyuanClient":
+    """子模型/执行层客户端（hy4）。P2 接入执行体时使用。"""
+    return HunyuanClient(model=_config("HY_CHILD_MODEL", HY_CHILD_MODEL), **kwargs)
+
+
 class HunyuanClient:
     """混元聊天客户端。"""
 

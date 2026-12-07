@@ -21,7 +21,7 @@ import json
 from typing import Optional
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
-from hunyuan import HunyuanClient
+from hunyuan import HunyuanClient, abstract_client
 
 
 # ---------------------------------------------------------------------------
@@ -29,7 +29,8 @@ from hunyuan import HunyuanClient
 # ---------------------------------------------------------------------------
 class Abstractor:
     def __init__(self, client: Optional[HunyuanClient] = None):
-        self.client = client or HunyuanClient()
+        # 父模型的抽象能力 → 抽象层模型（hy4-flash）
+        self.client = client or abstract_client()
 
     def abstract(self, child_intents: list[str]) -> Abstraction:
         """让大模型归纳：这些目标同属什么更高层共性？抽出的共性是什么？"""
@@ -57,7 +58,8 @@ class Abstractor:
 # ---------------------------------------------------------------------------
 class Tree:
     def __init__(self, abstractor: Optional[Abstractor] = None, client: Optional[HunyuanClient] = None):
-        self.client = client or HunyuanClient()
+        # Tree 上的客户端承担父模型职责（重排/吸附裁决/生长决策）→ 抽象层模型
+        self.client = client or abstract_client()
         self.abstractor = abstractor or Abstractor(self.client)
         self.nodes: dict[str, Node] = {}
         self.roots: list[Node] = []

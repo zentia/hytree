@@ -134,7 +134,8 @@ def grow(
     end_tick = start_tick - 1
 
     if verbose:
-        print(f"run_id={rid}  从 tick {start_tick} 开始（历史 {len(history_rows)} 条）")
+        print(f"run_id={rid}  从 tick {start_tick} 开始（历史 {len(history_rows)} 条）"
+              f"  抽象模型={client.model}")
 
     for offset in range(max_ticks):
         tick = start_tick + offset
