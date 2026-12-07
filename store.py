@@ -87,13 +87,18 @@ def _ensure_schema(conn: sqlite3.Connection):
             action    TEXT,
             msg       TEXT,
             elapsed   REAL,
-            api_calls INTEGER DEFAULT 0
+            api_calls INTEGER DEFAULT 0,
+            prompt_len INTEGER DEFAULT 0
         );
     """)
     # 兼容已有库：缺 model 列时补上
     cols = {r[1] for r in conn.execute("PRAGMA table_info(nodes)")}
     if "model" not in cols:
         conn.execute("ALTER TABLE nodes ADD COLUMN model TEXT")
+        conn.commit()
+    log_cols = {r[1] for r in conn.execute("PRAGMA table_info(service_log)")}
+    if "prompt_len" not in log_cols:
+        conn.execute("ALTER TABLE service_log ADD COLUMN prompt_len INTEGER DEFAULT 0")
         conn.commit()
 
 
@@ -321,14 +326,15 @@ def cache_size() -> int:
 
 
 def log_service(ts: str, run_id: str | None, tick: int | None,
-                action: str, msg: str, elapsed: float, api_calls: int = 0):
+                action: str, msg: str, elapsed: float, api_calls: int = 0,
+                prompt_len: int = 0):
     conn = _connect()
     try:
         with conn:
             conn.execute(
-                "INSERT INTO service_log (ts,run_id,tick,action,msg,elapsed,api_calls) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (ts, run_id, tick, action, msg, elapsed, api_calls))
+                "INSERT INTO service_log (ts,run_id,tick,action,msg,elapsed,api_calls,prompt_len) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (ts, run_id, tick, action, msg, elapsed, api_calls, prompt_len))
     finally:
         conn.close()
 
@@ -337,10 +343,12 @@ def service_stats() -> dict:
     conn = _connect()
     try:
         row = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(api_calls),0), COALESCE(AVG(elapsed),0), MAX(ts) "
+            "SELECT COUNT(*), COALESCE(SUM(api_calls),0), COALESCE(AVG(elapsed),0), "
+            "COALESCE(AVG(CASE WHEN prompt_len>0 THEN prompt_len END),0), MAX(ts) "
             "FROM service_log").fetchone()
         return {"steps": row[0], "api_calls": row[1],
-                "avg_elapsed": round(row[2], 2), "last_ts": row[3]}
+                "avg_elapsed": round(row[2], 2),
+                "avg_prompt_len": round(row[3]), "last_ts": row[4]}
     finally:
         conn.close()
 
@@ -349,10 +357,11 @@ def recent_service_log(limit: int = 20) -> list[dict]:
     conn = _connect()
     try:
         rows = conn.execute(
-            "SELECT ts,tick,action,msg,elapsed,api_calls FROM service_log "
+            "SELECT ts,tick,action,msg,elapsed,api_calls,prompt_len FROM service_log "
             "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [{"ts": t, "tick": k, "action": a, "msg": m,
-                 "elapsed": e, "api_calls": c} for t, k, a, m, e, c in rows]
+                 "elapsed": e, "api_calls": c, "prompt_len": p}
+                for t, k, a, m, e, c, p in rows]
     finally:
         conn.close()
 

@@ -20,32 +20,72 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import store
-from decide import decide_step, render_state
+from decide import decide_step, render_state, tree_state_hash
 
 HOST = os.environ.get("HYTREE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("HYTREE_PORT", "8765"))
 INTERVAL = float(os.environ.get("HYTREE_INTERVAL", "15"))
 
-_lock = threading.Lock()
+_lock = threading.Lock()          # 决策锁：保证全局只有一个自主决策在跑
+_events: list[str] = []           # 投喂事件队列（不直接改树，避免与决策 lost update）
+_events_lock = threading.Lock()
 _running = threading.Event()
 _paused = threading.Event()
-_steps = {"n": 0}
+_busy = threading.Event()
+_steps = {"n": 0, "skipped": 0}
+_last = {"state": None, "action": None}
+IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
 _started = datetime.now().isoformat()
 
 
+def _drain_events():
+    """决策步开始时统一消费投喂事件，落库后再让模型看到最新树。"""
+    with _events_lock:
+        intents = list(_events)
+        _events.clear()
+    if not intents:
+        return 0
+    from protocol import Goal
+    for intent in intents:
+        def do(tree, intent=intent):
+            gid = f"g{len(tree.nodes)}"
+            tree.plant_goal(Goal(id=gid, intent=intent, origin="requester"),
+                            node_id=f"N{len(tree.nodes)}")
+        store.mutate(do)
+    return len(intents)
+
+
 def _step():
-    """一个可调度单元：加载树 → 单步自主决策 → 持久化。"""
+    """一个可调度单元：消费事件 → 加载最新树 → 单步自主决策 → 持久化。"""
     with _lock:
-        tree = store.load()
-        r = decide_step(tree, verbose=True)
-        _steps["n"] += 1
-        return r
+        _busy.set()
+        try:
+            n = _drain_events()
+            if n:
+                print(f"[events] 消费 {n} 条投喂", flush=True)
+            tree = store.load()
+            _last["state"] = tree_state_hash(tree)
+            r = decide_step(tree, verbose=True)
+            _last["action"] = r["action"]
+            _steps["n"] += 1
+            return r
+        finally:
+            _busy.clear()
 
 
 def _scheduler():
     while _running.is_set():
+        # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step 里串行
         if not _paused.is_set():
             try:
+                # 承载层熔断：模型刚判 idle、树状态未变、无投喂事件 → 不重复提问
+                if (IDLE_SKIP and not _events and _last["action"] in ("idle", "idle_skipped")):
+                    state = tree_state_hash(store.load())
+                    if state == _last["state"]:
+                        _steps["skipped"] += 1
+                        _last["action"] = "idle_skipped"
+                        _running.wait(INTERVAL)
+                        continue
                 _step()
             except Exception as e:
                 store.log_service(datetime.now().isoformat(), None, None,
@@ -71,11 +111,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send({
                 "running": _running.is_set(), "paused": _paused.is_set(),
                 "started": _started, "interval": INTERVAL,
-                "steps": _steps["n"], "stats": store.service_stats(),
+                "steps": _steps["n"], "skipped": _steps["skipped"],
+                "busy": _busy.is_set(),
+                "pending_events": len(_events), "stats": store.service_stats(),
             })
         elif self.path == "/tree":
-            with _lock:
-                self._send({"tree": render_state(store.load())})
+            self._send({"tree": render_state(store.load())})
         elif self.path == "/log":
             self._send({"log": store.recent_service_log(30)})
         elif self.path == "/runs":
@@ -95,14 +136,11 @@ class Handler(BaseHTTPRequestHandler):
             if not intent:
                 self._send({"error": "missing intent"}, 400)
                 return
-            from protocol import Goal
-            with _lock:
-                def do(tree):
-                    gid = f"g{len(tree.nodes)}"
-                    tree.plant_goal(Goal(id=gid, intent=intent, origin="requester"),
-                                    node_id=f"N{len(tree.nodes)}")
-                store.mutate(do)
-            self._send({"ok": True, "intent": intent})
+            # 只投递事件，立即返回；实际落库由决策步开始时统一消费，
+            # 避免与决策的 store.save 产生 lost update，也不被决策锁阻塞。
+            with _events_lock:
+                _events.append(intent)
+            self._send({"ok": True, "intent": intent, "queued": len(_events)})
         elif self.path == "/step":
             r = _step()
             self._send({"ok": True, "step": r})

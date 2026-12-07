@@ -83,6 +83,52 @@ def _render(lines: list[str], node, depth: int):
         _render(lines, c, depth + 1)
 
 
+def render_compact(tree: Tree) -> str:
+    """紧凑但完整的树视图：去掉归纳产出正文，只保留决策必需信息。
+
+    render_state 会把共性、反哺建议正文全部展开，每步重发造成 token 浪费。
+    这里保留：节点/规格/目标 intent/status/归类/有无反哺/待办清单，
+    共性正文、反哺正文、执行结果都不发（它们是归纳产出，不是决策输入）。
+    """
+    lines = []
+    pending = []
+    for r in tree.roots:
+        _render_compact(lines, r, 0, pending)
+    head = f"树: {len(tree.nodes)} 节点, {len(tree.roots)} 根"
+    if pending:
+        head += f"; 待办 {len(pending)}: " + ",".join(pending)
+    return head + "\n" + "\n".join(lines)
+
+
+def _render_compact(lines, node, depth, pending):
+    pad = "  " * depth
+    abs_ = node.data.get("_abstraction")
+    category = f" <{abs_.category}>" if abs_ else ""
+    spec = f" [{node.model or '未指派'}]" if node.layer == 0 else ""
+    lines.append(f"{pad}{node.node_id}{spec}{category}")
+    for gid, g in node.goals.items():
+        if gid.startswith("_"):
+            continue
+        mark = "+" if g.clearer else ""
+        lines.append(f"{pad}  {gid}:{g.intent[:60]} [{g.status}]{mark}")
+        if g.status == "pending":
+            pending.append(gid)
+    for c in node.children:
+        _render_compact(lines, c, depth + 1, pending)
+
+
+def tree_state_hash(tree: Tree) -> str:
+    """全树状态哈希（含结构与目标状态），用于观测每步状态是否变化。"""
+    import hashlib
+    state = []
+    for nid, n in sorted(tree.nodes.items()):
+        state.append([nid, n.layer, n.model, n.parent.node_id if n.parent else None,
+                      [[gid, g.intent, g.status]
+                       for gid, g in sorted(n.goals.items())]])
+    blob = json.dumps(state, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
 def apply_action(tree: Tree, action: dict) -> str:
     kind = action.get("action")
 
@@ -156,10 +202,12 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     tick = (hist_rows[-1]["tick"] + 1) if hist_rows else 1
     hist = "\n".join(f"tick {r['tick']}: {r['action']}" for r in hist_rows) or "（无）"
 
+    compact = render_compact(tree)
     user = (
-        f"第 {tick} 步。\n【当前树状态】\n{render_state(tree)}\n\n"
+        f"第 {tick} 步。\n【当前树状态】\n{compact}\n\n"
         f"【最近历史动作】（不要重复）\n{hist}\n\n请依据【运转目标】决定下一步动作。"
     )
+    prompt_len = len(SYSTEM_PROMPT) + len(user)
     raw = tree.client.chat(SYSTEM_PROMPT, user, temperature=0.3)
     try:
         start, end = raw.index("{"), raw.rindex("}") + 1
@@ -167,20 +215,20 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     except (ValueError, json.JSONDecodeError):
         action = {"action": "idle"}
         msg = f"模型输出无法解析，按 idle 处理：{raw[:80]}"
-        return _finish(tree, rid, tick, action, msg, t0, verbose, c0)
+        return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 
     msg = apply_action(tree, action)
-    return _finish(tree, rid, tick, action, msg, t0, verbose, c0)
+    return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 
 
-def _finish(tree, rid, tick, action, msg, t0, verbose, c0):
+def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
     store.save(tree)
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0
     calls = api_calls() - c0
     store.log_service(datetime.now().isoformat(), rid, tick,
-                      action.get("action"), msg, elapsed, calls)
+                      action.get("action"), msg, elapsed, calls, prompt_len)
     if verbose:
         print(f"[step {tick}] {action.get('action')} → {msg}", flush=True)
     return {"run_id": rid, "tick": tick, "action": action.get("action"),
-            "msg": msg, "elapsed": round(elapsed, 2)}
+            "msg": msg, "elapsed": round(elapsed, 2), "prompt_len": prompt_len}

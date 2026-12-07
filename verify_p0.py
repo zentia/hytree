@@ -52,30 +52,38 @@ def check1_resume():
     before = len(load().nodes)
     run_ids = set()
     r = None
-    for i in range(8):
+    # 只验证"分片续跑机制"，不强求模型选 idle（新动作集下模型倾向持续运转）
+    for i in range(3):
         t = load()
         r = grow(t, max_ticks=1, on_tick=lambda x: save(x), verbose=False)
         save(t)
         run_ids.add(r["run_id"])
         print(f"  分片 {i+1}: run={r['run_id']} tick={r['end_tick']} status={r['status']}")
-        if r["status"] == "stopped":
-            break
     final = load()
     assert len(final.nodes) >= before, "分片生长后节点数异常减少"
     assert len(run_ids) == 1, "分片未复用同一个 active run"
-    assert r["status"] == "stopped", "分片续跑未能到达模型自主 stop"
     hist = get_run_history(r["run_id"], limit=20)
     ticks = [h["tick"] for h in hist]
     continuous = ticks == list(range(1, len(ticks) + 1))
     print(f"  轨迹 tick 连续: {continuous}  节点数 {before}→{len(final.nodes)}  轨迹 {len(hist)} 条")
     assert continuous, "轨迹 tick 不连续"
 
-    # stop 之后再 grow，应新建 run 且 tick 从 1 开始
+    # 单独验证"模型选 idle 时结束 run、下次新建 run 从 tick 1 开始"
+    import grow as grow_mod
+    import store as store_mod
+    from unittest import mock
+    with mock.patch.object(grow_mod, "decide_step",
+                           return_value={"run_id": r["run_id"], "tick": ticks[-1] + 1,
+                                         "action": "idle", "msg": "模拟", "elapsed": 0.0}):
+        rr = grow_mod.grow(load(), max_ticks=1, verbose=False)
+    assert rr["status"] == "stopped", "idle 未结束 run"
+    active = store_mod.get_active_run()
+    assert active is None, "idle 后仍有 active run"
     t = load()
     r2 = grow(t, max_ticks=1, on_tick=lambda x: save(x), verbose=False)
-    print(f"  stop 后新 run: {r2['run_id']} 起始 tick={r2['start_tick']}")
+    print(f"  idle 后新 run: {r2['run_id']} 起始 tick={r2['start_tick']}")
     assert r2["run_id"] != r["run_id"] and r2["start_tick"] == 1
-    print(f"{PASS} 多次中断零丢失，复用同一 run，tick 连续，续跑到模型自主 stop；stop 后新 run 正确")
+    print(f"{PASS} 多次中断零丢失，复用同一 run，tick 连续；idle 结束 run 且新 run 正确")
 
 
 def check2_concurrent_add():
