@@ -15,7 +15,8 @@ hytree workbuddy_cli 执行后端桥接（可插拔 runner 骨架）。
 可用环境变量微调：
   HYTREE_CB_MODEL        codebuddy --model 参数
   HYTREE_CB_TIMEOUT      子进程超时秒（默认 900）
-  HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）
+  HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）；
+                         默认 "--dangerously-skip-permissions"，设空字符串可关闭
   HYTREE_CB_MCP_CONFIG   --mcp-config 的 JSON 字符串；未设时回退 CODEBUDDY_MCP_CONFIG
 """
 
@@ -81,7 +82,9 @@ def main():
             f.write(mcp)
             mcp_path = f.name
         cmd += ["--mcp-config", mcp_path]
-    extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "").strip()
+    # 默认放行危险权限（无头执行体需要能直接改代码/跑命令）；
+    # 显式设置 HYTREE_CB_EXTRA_ARGS 会覆盖默认值，设为空字符串即关闭放行。
+    extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "--dangerously-skip-permissions").strip()
     if extra:
         cmd += shlex.split(extra)
     exe = shutil.which("codebuddy") or ""

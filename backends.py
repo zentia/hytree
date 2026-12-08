@@ -77,10 +77,14 @@ class WorkbuddyCliBackend(ExecutionBackend):
         except ValueError:
             timeout = 900.0
         try:
+            env = os.environ.copy()
+            extra = store.get_config("codebuddy_extra_args", "").strip()
+            if extra:
+                env["HYTREE_CB_EXTRA_ARGS"] = extra
             p = subprocess.run(self.command, shell=True, cwd=str(tools.workspace()),
                                input=json.dumps(context, ensure_ascii=False),
                                capture_output=True, text=True, timeout=timeout,
-                               env=os.environ.copy())
+                               env=env)
         except subprocess.TimeoutExpired:
             msg = f"执行后端 workbuddy_cli 超时（{timeout}s）"
             if on_step:

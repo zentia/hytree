@@ -330,6 +330,9 @@
               <input type="text" id="cfg-wbtimeout" style="max-width:86px" placeholder="超时秒" />
               <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
+            <div class="feed">
+              <input type="text" id="cfg-cbargs" placeholder="额外参数（默认 --dangerously-skip-permissions）" />
+            </div>
             <div class="hint" id="cfg-wbhint"></div>
             <div class="hint" style="margin-top:8px">监管无头入口：配置后监管模型由该命令接管（默认 hy4）。stdin 收 {"system","user"}，stdout 输出一个监管动作 JSON；留空则用 hy4。</div>
             <div class="feed">
@@ -1633,6 +1636,7 @@ async function loadConfig() {
   $("cfg-ctimeout").value = r.command_timeout || "30";
   $("cfg-wbcli").value = r.workbuddy_cli_command || "";
   $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
+  $("cfg-cbargs").value = r.codebuddy_extra_args || "";
   $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
   $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
   $("cfg-extcmd").value = r.external_facts_command || "";
@@ -1664,7 +1668,7 @@ function cfgVHint(r) {
 }
 function wbHint(r) {
   $("cfg-wbhint").textContent = r.workbuddy_cli_command
-    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）`
+    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认放行危险权限 --dangerously-skip-permissions"}`
     : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
 }
 // 分区保存：每个按钮只提交自己那组字段，避免清空其它配置（尤其 workspace）
@@ -1686,7 +1690,8 @@ function saveCommandTimeout() {
 }
 function saveWorkbuddy() {
   return applyConfig({workbuddy_cli_command: $("cfg-wbcli").value,
-                      workbuddy_cli_timeout: $("cfg-wbtimeout").value});
+                      workbuddy_cli_timeout: $("cfg-wbtimeout").value,
+                      codebuddy_extra_args: $("cfg-cbargs").value});
 }
 function wbSupHint(r) {
   $("cfg-wbsuphint").textContent = r.workbuddy_supervisor_command
