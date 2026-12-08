@@ -25,14 +25,15 @@ from pathlib import Path
 from datetime import datetime
 
 from core import Tree
-from hunyuan import api_calls, HunyuanClient
+from hunyuan import api_calls, HunyuanClient, HY_SUPERVISOR_MODEL
 from protocol import Goal, Node
 import store
 import rules
 import tools
+import supervisor_backends
 
 
-SUPERVISOR_MODEL = "hy4"   # 监管模型固定用完整能力模型
+SUPERVISOR_MODEL = HY_SUPERVISOR_MODEL   # 监管模型默认用完整能力模型
 
 # 监管扫描的 system prompt：只维护框架，不执行目标。
 SYSTEM_PROMPT = (
@@ -79,8 +80,10 @@ SYSTEM_PROMPT = (
     "rebalance 只在目标重心明显漂移时用。\n"
     "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
     "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
-    "匹配【工程事实】的节点代码锚点或已有节点职责来选节点；node 必须填 render_scan 行首的 N 开头节点 id，"
-    "不要填中文标题；intent 要写清错误码、文件、行号"
+    "优先按【工程事实】里的包/模块路径精确匹配节点代码锚点；找不到明确归属的节点时，"
+    "不要靠标题字面相似（如把「资源导入」错误派给「资源包导出」）硬派发。"
+    "node 必须填 render_scan 行首的 N 开头节点 id，不要填中文标题；"
+    "intent 开头写明归属依据（错误路径落在哪个节点的职责或代码锚点范围内），再写错误码、文件、行号"
     "与修复要求，并明确要求改完重新编译验证。监管自己不改代码（没有工具），由执行模型执行该目标；"
     "已有同类 pending 修复目标时不要重复 plant。FAIL 未派发修复目标前不要选 idle、不要 expand。\n"
     "- 【验收失败教训】是人工拒绝执行结果时沉淀的硬事实。某节点若因同类问题被拒，"
@@ -168,6 +171,20 @@ def engineering_facts(tree: Tree) -> str:
         sub = _subdirs(root / name)
         if sub:
             lines.append(f"{name}/：" + ", ".join(sub))
+    # 编译错误里给的是包级/模块级路径，只靠顶层二级目录无法把错误映射到节点
+    for sub in ("Program/GameScripts/Packages",
+                "Program/GameScripts/Assets/Editor/ArtTools",
+                "Project/Assets", "Tools"):
+        base = root / sub
+        if base.is_dir():
+            dirs = _subdirs(base, 40)
+            if dirs:
+                lines.append(f"{sub}/ 模块：" + ", ".join(dirs))
+    prog = root / "Program"
+    if prog.is_dir():
+        csprojs = [f.name for f in sorted(prog.iterdir()) if f.suffix == ".csproj"]
+        if csprojs:
+            lines.append("Program/ 工程文件：" + ", ".join(csprojs[:30]))
     pat = re.compile(r"[A-Za-z]:[\\/][^\s\"'，。；]+")
     anchors = {}
     for nid, node in tree.nodes.items():
@@ -441,12 +458,9 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
     )
     prompt_len = len(SYSTEM_PROMPT) + len(user)
-    raw = supervisor_client().chat(SYSTEM_PROMPT, user, temperature=0.2)
-    try:
-        start, end = raw.index("{"), raw.rindex("}") + 1
-        action = json.loads(raw[start:end])
-    except (ValueError, json.JSONDecodeError):
-        action = {"action": "idle"}
+    action, raw, parse_error = supervisor_backends.resolve_supervisor_backend().decide(
+        SYSTEM_PROMPT, user)
+    if parse_error:
         msg = f"监管输出无法解析，按 idle 处理：{raw[:80]}"
         return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
 

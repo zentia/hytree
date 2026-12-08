@@ -257,7 +257,9 @@ def config() -> dict:
             "presets": CONFIG_PRESETS,
             "command_timeout": str(tools.command_timeout()),
             "workbuddy_cli_command": store.get_config("workbuddy_cli_command", ""),
-            "workbuddy_cli_timeout": store.get_config("workbuddy_cli_timeout", "") or "900"}
+            "workbuddy_cli_timeout": store.get_config("workbuddy_cli_timeout", "") or "900",
+            "workbuddy_supervisor_command": store.get_config("workbuddy_supervisor_command", ""),
+            "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900"}
 
 
 def set_config(body: dict) -> dict:
@@ -300,4 +302,14 @@ def set_config(body: dict) -> dict:
         except ValueError:
             t = "900"
         store.set_config("workbuddy_cli_timeout", t)
+    if "workbuddy_supervisor_command" in body:
+        store.set_config("workbuddy_supervisor_command",
+                         (body.get("workbuddy_supervisor_command") or "").strip())
+    if "workbuddy_supervisor_timeout" in body:
+        t = (body.get("workbuddy_supervisor_timeout") or "").strip()
+        try:
+            t = str(max(1.0, float(t)))
+        except ValueError:
+            t = "900"
+        store.set_config("workbuddy_supervisor_timeout", t)
     return {"ok": True, **config()}

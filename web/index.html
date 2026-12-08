@@ -331,6 +331,13 @@
               <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
             <div class="hint" id="cfg-wbhint"></div>
+            <div class="hint" style="margin-top:8px">监管无头入口：配置后监管模型由该命令接管（默认 hy4）。stdin 收 {"system","user"}，stdout 输出一个监管动作 JSON；留空则用 hy4。</div>
+            <div class="feed">
+              <input type="text" id="cfg-wbsup" placeholder="例如 python C:/path/to/supervisor_runner.py" />
+              <input type="text" id="cfg-wbsuptimeout" style="max-width:86px" placeholder="超时秒" />
+              <button class="primary" onclick="saveWorkbuddySupervisor()">应用</button>
+            </div>
+            <div class="hint" id="cfg-wbsuphint"></div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
             <div class="feed" id="cfg-presets"></div>
           </div>
@@ -1618,6 +1625,9 @@ async function loadConfig() {
   $("cfg-ctimeout").value = r.command_timeout || "30";
   $("cfg-wbcli").value = r.workbuddy_cli_command || "";
   $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
+  $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
+  $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
+  wbSupHint(r);
   wbHint(r);
   cfgHint(r);
   cfgVHint(r);
@@ -1649,7 +1659,7 @@ function wbHint(r) {
 async function applyConfig(patch) {
   const r = await api("/api/config/set", patch);
   if (!r.ok) { $("cfg-hint").textContent = r.error; return null; }
-  cfgHint(r); cfgVHint(r); wbHint(r);
+  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r);
   return r;
 }
 function saveWorkspace() {
@@ -1665,6 +1675,15 @@ function saveCommandTimeout() {
 function saveWorkbuddy() {
   return applyConfig({workbuddy_cli_command: $("cfg-wbcli").value,
                       workbuddy_cli_timeout: $("cfg-wbtimeout").value});
+}
+function wbSupHint(r) {
+  $("cfg-wbsuphint").textContent = r.workbuddy_supervisor_command
+    ? `监管已接管：${r.workbuddy_supervisor_command}（超时 ${r.workbuddy_supervisor_timeout}s）`
+    : "监管模型：hy4（未配置无头入口）";
+}
+function saveWorkbuddySupervisor() {
+  return applyConfig({workbuddy_supervisor_command: $("cfg-wbsup").value,
+                      workbuddy_supervisor_timeout: $("cfg-wbsuptimeout").value});
 }
 
 $("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });

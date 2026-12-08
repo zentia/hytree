@@ -65,6 +65,7 @@ def _config(key: str, default: str) -> str:
 #   子模型 / 执行层 = hy4      （完整能力，聚焦事务本身，P2 执行体使用）
 HY_ABSTRACT_MODEL = "hy4-flash"
 HY_CHILD_MODEL = "hy4"
+HY_SUPERVISOR_MODEL = "hy4"
 
 # 叶子节点可指派的执行后端规格（单一源）。workbuddy_cli 是可插拔占位，
 # 待 WorkBuddy 无头入口就绪后由 backends.WorkbuddyCliBackend 接上。
