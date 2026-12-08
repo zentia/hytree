@@ -78,6 +78,9 @@ SYSTEM_PROMPT = (
     "更深层的细分由后续扫描继续。子节点职责是否齐全【不是】expand 的前置条件。\n"
     "- merge 只用于两个游离根催生新父；absorb 把游离节点收编进已有父；"
     "rebalance 只在目标重心明显漂移时用。\n"
+    "- 【当前待办修复目标】是承载层给出的客观事实：判断『是否已派发修复目标』只以它为准，"
+    "不要因为【最近历史动作】里出现过 plant 就推断已经派发过。该段为（无）且【编译状态】为 FAIL 时，"
+    "必须 plant，不得选 idle。\n"
     "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
     "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
     "优先按【工程事实】里的包/模块路径精确匹配节点代码锚点；找不到明确归属的节点时，"
@@ -210,6 +213,23 @@ def engineering_facts(tree: Tree) -> str:
     text = "\n".join(lines)
     _FACT_CACHE.update(root=str(root), ts=now, text=text)
     return text
+
+
+def pending_repairs(tree: Tree) -> str:
+    """承载层给出的客观事实：树上仍待办的修复目标。
+
+    判断"是否已派发修复目标"只以这段为准，避免监管从历史动作里出现 plant 就误判。
+    """
+    out = []
+    marks = ("修复", "编译错误", "CS0", "验证 exit")
+    for node in tree.nodes.values():
+        for gid, g in node.goals.items():
+            if gid.startswith("_") or g.status != "pending":
+                continue
+            if g.origin == "supervisor" or any(k in g.intent for k in marks):
+                label = f"{g.id} @ {node.node_id}({node.data.get('_title', '')})"
+                out.append(f"- {label}：{g.intent[:160]}")
+    return "\n".join(out) or "（无）"
 
 
 def render_scan(tree: Tree) -> str:
@@ -454,6 +474,7 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
         f"【工程事实（工作副本真实目录/模块名）】\n{facts}\n\n"
         f"【验收失败教训】\n{lesson_txt}\n\n"
         f"【编译状态】\n{compile_status()}\n\n"
+        f"【当前待办修复目标】\n{pending_repairs(tree)}\n\n"
         f"【最近历史动作】（不要重复）\n{hist}\n\n"
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
     )
