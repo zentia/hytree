@@ -138,6 +138,12 @@
     font-size: 10px; color: var(--muted); }
   .inspector .brief-full { margin: 4px 0; padding: 6px 8px; background: var(--bg);
     border-radius: 5px; color: var(--fg); white-space: pre-wrap; }
+  .inspector .edit-box { margin-top: 6px; }
+  .inspector .edit-box #ie-input { display: block; width: 100%; box-sizing: border-box;
+    min-width: 0; font-size: 12px; line-height: 1.6; resize: vertical; }
+  .inspector .edit-btns, .inspector .goal-btns { display: flex; gap: 6px;
+    margin-top: 6px; flex-wrap: wrap; }
+  .inspector .goal-intent { font-size: 12px; line-height: 1.6; word-break: break-word; }
   .inspector textarea { flex: 1; min-width: 180px; background: var(--bg); color: var(--fg);
     border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit;
     font-size: 12px; resize: vertical; }
@@ -1061,9 +1067,10 @@ function renderInspector() {
   h += `<div class="row"><b>标题</b>：${esc(nd.title || n.id)}
     <button onclick="startInspectorEdit('title','')">编辑</button></div>`;
   if (_inspectorEdit && _inspectorEdit.type === "title")
-    h += `<div class="feed"><input type="text" id="ie-input" value="${esc(nd.title || "")}"
-      placeholder="留空恢复显示 id" /><button class="primary" onclick="saveInspectorEdit()">保存</button>
-      <button onclick="cancelInspectorEdit()">取消</button></div>`;
+    h += `<div class="edit-box"><input type="text" id="ie-input" value="${esc(nd.title || "")}"
+      placeholder="留空恢复显示 id" />
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
   h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
     · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
   h += `<div class="sec"><div class="feed"><b>职责说明</b>
@@ -1074,18 +1081,18 @@ function renderInspector() {
   else if (!(_inspectorEdit && _inspectorEdit.type === "brief"))
     h += `<div class="row">无。填写该节点的专属背景/职责，如项目目录、负责范围。</div>`;
   if (_inspectorEdit && _inspectorEdit.type === "brief")
-    h += `<div class="feed" style="align-items:flex-start"><textarea id="ie-input" rows="3"
+    h += `<div class="edit-box"><textarea id="ie-input" rows="4"
       placeholder="例如：王者万象棋，项目目录 G:\\OSGame；你负责崩溃/卡死排查">${esc(nd.brief || "")}</textarea>
-      <button class="primary" onclick="saveInspectorEdit()">保存</button>
-      <button onclick="cancelInspectorEdit()">取消</button></div>`;
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
   h += `</div>`;
   h += `<div class="sec"><div class="feed"><b>目标（${(nd.goals || []).length}）</b>
     <span class="spacer" style="flex:1"></span>
     <button class="primary" onclick="startInspectorEdit('add','')">＋ 新增目标</button></div>`;
   if (_inspectorEdit && _inspectorEdit.type === "add")
-    h += `<div class="feed"><input type="text" id="ie-input" value="" placeholder="输入目标内容" />
-      <button class="primary" onclick="saveInspectorEdit()">保存</button>
-      <button onclick="cancelInspectorEdit()">取消</button></div>`;
+    h += `<div class="edit-box"><textarea id="ie-input" rows="3" placeholder="输入目标内容"></textarea>
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
   h += (nd.goals || []).length ? (nd.goals || []).map(g => {
     const hasProgress = g.conclusion || g.trace;
     const showProgress = _goalProgress.has(g.gid);
@@ -1103,15 +1110,15 @@ function renderInspector() {
         : g.status === "failed"
           ? `<button class="ok" onclick="retryAndExec('${esc(g.gid)}','${esc(n.id)}',this)">重试执行</button>`
           : "";
-    return `<div class="goal-full"><div class="feed"><div class="txt" style="flex:1">${esc(g.intent)}</div>
-        ${execBtn}
+    return `<div class="goal-full"><div class="goal-intent">${esc(g.intent)}</div>
+      <div class="goal-btns">${execBtn}
         <button class="primary" onclick="startInspectorEdit('goal','${esc(g.gid)}')">编辑</button></div>
       <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}
         ${hasProgress ? `<button class="lnk" onclick="toggleGoalProgress('${esc(g.gid)}')">${showProgress ? "收起进展 ▴" : "进展 ▾"}</button>` : ""}</div>
       ${_inspectorEdit && _inspectorEdit.type === "goal" && _inspectorEdit.gid === g.gid
-        ? `<div class="feed"><input type="text" id="ie-input" value="${esc(g.intent)}" />
-           <button class="primary" onclick="saveInspectorEdit()">保存</button>
-           <button onclick="cancelInspectorEdit()">取消</button></div>` : ""}
+        ? `<div class="edit-box"><textarea id="ie-input" rows="4">${esc(g.intent)}</textarea>
+           <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+           <button onclick="cancelInspectorEdit()">取消</button></div></div>` : ""}
       ${queuedLocal ? `<div class="progress-sec"><div class="progress-label">排队中</div>
         <div class="progress-body">请求已发出，等待监管/决策步释放决策锁；开始执行后这里会逐步显示工具轨迹。</div></div>` : ""}
       ${g.status === "running" ? `<div class="progress-sec"><div class="progress-label">执行中 · 实时轨迹（${liveSteps.length} 步）</div>
