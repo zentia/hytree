@@ -46,8 +46,16 @@
     border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: inherit; }
   input[type=text]:focus { outline: none; border-color: var(--accent); }
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
-  .tree-node { border-left: 2px solid var(--line); padding-left: 12px; margin: 4px 0 4px 4px; }
-  .tree-node.root { border-left: none; padding-left: 0; }
+  .tree-node { position: relative; margin-left: 20px; padding-left: 16px; }
+  .tree-node::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+                      border-left: 1px dashed var(--line); }
+  .tree-node::before { content: ""; position: absolute; left: 0; top: 12px; width: 14px;
+                       border-top: 1px dashed var(--line); }
+  .tree-node:last-child::after { bottom: auto; height: 12px; }
+  .tree-node.root { margin-left: 0; padding-left: 0; }
+  .tree-node.root::before, .tree-node.root::after { display: none; }
+  .branchbtn { font-size: 11px; padding: 0 5px; color: var(--muted); line-height: 1.4; }
+  .branchbtn:hover { color: var(--accent); }
   .node-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .nid { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .role { font-size: 11px; color: var(--muted); }
@@ -82,7 +90,8 @@
   .rule-detail { margin: 6px 0 8px 2px; padding: 8px 10px; border-left: 2px solid var(--accent);
                  background: var(--bg); border-radius: 0 6px 6px 0; }
   .rule-detail .txt { margin-top: 4px; font-size: 12px; }
-  .goal { font-size: 12px; color: var(--muted); margin-left: 20px; }
+  .goal { font-size: 12px; color: var(--muted); margin: 3px 0 3px 16px;
+          padding-left: 8px; border-left: 1px dotted var(--line); }
   .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
   .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
   .st.failed { color: var(--err); } .st.pending { color: var(--muted); }
@@ -202,7 +211,9 @@ async function api(path, body) {
 function nodeHtml(n, root) {
   const isParent = n.children && n.children.length;
   let h = `<div class="tree-node ${root ? "root" : ""}">`;
-  h += `<div class="node-head"><span class="nid">${esc(n.id)}</span>`;
+  h += `<div class="node-head">`;
+  if (isParent) h += `<button class="branchbtn" onclick="toggleBranch('${esc(n.id)}')">${_collapsed.has(n.id) ? "▸" : "▾"}</button>`;
+  h += `<span class="nid">${esc(n.id)}</span>`;
   h += `<span class="role">${isParent ? "父" : "子"}</span>`;
   if (!isParent && n.model) h += `<span class="spec">${esc(n.model)}</span>`;
   if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
@@ -218,7 +229,8 @@ function nodeHtml(n, root) {
   (n.goals || []).forEach(g => {
     h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;
   });
-  (n.children || []).forEach(c => { h += nodeHtml(c, false); });
+  if (!_collapsed.has(n.id))
+    (n.children || []).forEach(c => { h += nodeHtml(c, false); });
   return h + "</div>";
 }
 
@@ -236,6 +248,12 @@ function ruleDetailHtml(nid, d) {
       <button class="rulebtn" onclick="toggleRuleEdit('${esc(nid)}',this)">改规范</button>
     </div>
   </div>`;
+}
+
+function toggleBranch(nid) {
+  if (_collapsed.has(nid)) _collapsed.delete(nid);
+  else _collapsed.add(nid);
+  refresh();
 }
 
 function toggleNodeRules(nid) {
@@ -428,6 +446,7 @@ let _knownTools = [];
 let _ruleCache = {};
 let _ruleDetail = {};
 const _openDetail = new Set();
+const _collapsed = new Set();
 
 async function toggleRuleEdit(nid, btn) {
   const box = btn.closest(".tree-node");
