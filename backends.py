@@ -111,7 +111,9 @@ def resolve_backend(model: str | None) -> ExecutionBackend:
     """按 node.model 选后端；未知规格回退 hy4，保证旧数据可用。"""
     spec = model or HY_CHILD_MODEL
     if spec == "workbuddy_cli":
-        return WorkbuddyCliBackend()
+        b = WorkbuddyCliBackend()
+        # 监管可能指派该规格但无头入口尚未配置，此处回退避免目标直接失败
+        return b if b.available() else Hy4Backend(HY_CHILD_MODEL)
     if spec in EXEC_SPECS:
         return Hy4Backend(spec)
     return Hy4Backend(HY_CHILD_MODEL)

@@ -24,6 +24,7 @@ from typing import Optional
 from protocol import Abstraction, AdviceLevel, Goal, Node
 import rules
 from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL, EXEC_SPECS
+import store
 
 
 def _subtree_signature(parent: Node) -> str:
@@ -310,6 +311,8 @@ class Tree:
             spec = raw.get("model") if isinstance(raw, dict) else raw
             if spec not in EXEC_SPECS:
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
+            if spec == "workbuddy_cli" and not store.get_config("workbuddy_cli_command", "").strip():
+                spec = HY_CHILD_MODEL   # 无头入口未配置，不指派不可用后端
             c.model = spec
             if not c.rules:
                 c.rules = rules.normalize(rules_map.get(c.node_id))
