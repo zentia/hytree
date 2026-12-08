@@ -57,12 +57,24 @@
           padding: 0 6px; border-radius: 4px; }
   .inh { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
          padding: 0 6px; border-radius: 4px; }
-  button.rulebtn { font-size: 11px; padding: 1px 6px; color: var(--muted); }
+  button.rulebtn { font-size: 11px; padding: 1px 6px; color: var(--accent); }
   .ruleedit { margin: 6px 0 8px 20px; padding: 8px; background: var(--bg);
               border: 1px solid var(--line); border-radius: 6px; }
   .ruleedit input { flex: 1; }
   .ruleedit .feed { display: flex; gap: 6px; }
   .ruleedit .hint { margin-top: 6px; word-break: break-all; }
+  .rule-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;
+               padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .rule-form .feed input { min-width: 0; }
+  .rule-list { display: flex; flex-direction: column; gap: 8px; }
+  .rule-item { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .rule-item .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rule-item .rid { color: var(--accent); font-weight: 600; font-size: 13px; }
+  .rule-item .w { background: var(--chip); border-radius: 4px; padding: 0 6px; font-size: 11px; }
+  .rule-item .tags { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .rule-item .txt { font-size: 12px; color: var(--fg); margin-top: 4px; }
+  .rule-item button { font-size: 11px; padding: 1px 6px; }
+  .hint.warn { color: var(--warn); }
   .goal { font-size: 12px; color: var(--muted); margin-left: 20px; }
   .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
   .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
@@ -142,6 +154,29 @@
         <h2>执行失败 <span class="count" id="fail-count"></span></h2>
         <ul class="items" id="failed"></ul>
       </section>
+      <section>
+        <h2>规范目录 <span class="count" id="rules-count"></span>
+          <span class="spacer"></span>
+          <button class="primary" onclick="openRuleForm(null)">新增规范</button>
+        </h2>
+        <div class="rule-form" id="rule-form" style="display:none">
+          <input type="text" id="rf-id" placeholder="规范 id" />
+          <div class="feed">
+            <input type="text" id="rf-weight" placeholder="权重 0~1" style="max-width:110px" />
+            <input type="text" id="rf-tools" placeholder="工具引用，逗号分隔" />
+            <input type="text" id="rf-plugin" placeholder="插件名（可空）" />
+          </div>
+          <input type="text" id="rf-text" placeholder="约束文本" />
+          <input type="text" id="rf-hint" placeholder="技能提示（可空）" />
+          <div class="feed">
+            <button class="primary" onclick="saveRuleDef()">保存</button>
+            <button onclick="closeRuleForm()">取消</button>
+          </div>
+          <div class="hint" id="rf-known"></div>
+        </div>
+        <div class="rule-list" id="rule-list"></div>
+        <div class="hint" id="rule-nodes"></div>
+      </section>
     </div>
   </div>
 </main>
@@ -166,6 +201,7 @@ function nodeHtml(n, root) {
   if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
   const own = n.rules || [], eff = n.effective_rules || [];
   if (own.length) h += `<span class="caps">规范 ${esc(own.join(" · "))}</span>`;
+  else h += `<span class="inh">无规范</span>`;
   const inherited = eff.filter(x => !own.includes(x));
   if (inherited.length) h += `<span class="inh">继承 ${esc(inherited.join(" · "))}</span>`;
   h += `<button class="rulebtn" onclick="toggleRuleEdit('${esc(n.id)}',this)">改规范</button></div>`;
@@ -190,11 +226,80 @@ function itemHtml(it, kind) {
       <div class="actions">${btns}</div></div></li>`;
 }
 
+function renderRules(rs) {
+  const list = rs.rules || [];
+  _ruleCache = Object.fromEntries(list.map(x => [x.id, x]));
+  $("rules-count").textContent = list.length;
+  $("rule-list").innerHTML = list.length ? list.map(x =>
+    `<div class="rule-item"><div class="top">
+       <span class="rid">${esc(x.id)}</span><span class="w">w=${esc(x.weight)}</span>
+       <span class="spacer" style="flex:1"></span>
+       <button onclick="openRuleFormById('${esc(x.id)}')">编辑</button>
+       <button class="del" onclick="removeRuleDef('${esc(x.id)}')">删除</button>
+     </div>
+     <div class="txt">${esc(x.text)}</div>
+     ${x.hint ? `<div class="tags">技能：${esc(x.hint)}</div>` : ""}
+     <div class="tags">工具：${esc((x.tools || []).join(", ") || "（无）")}
+       ${x.plugin ? ` · 插件：${esc(x.plugin)}` : ""}</div>
+     </div>`).join("") : '<div class="empty">规范目录为空</div>';
+  const nodes = rs.nodes || {};
+  $("rule-nodes").textContent = "节点规范：" +
+    (Object.keys(nodes).length
+      ? Object.entries(nodes).map(([k, v]) => `${k}=[${(v || []).join(",") || "无"}]`).join("  ")
+      : "（无节点）");
+  $("rf-known").textContent = "已有工具引用：" + (rs.known_tools || []).join(" ") +
+    "；新实现放 workspace，用 run_command 调用";
+}
+
+function openRuleFormById(id) { openRuleForm(_ruleCache[id] || null); }
+
+function openRuleForm(x) {
+  _catalog = [];
+  _editing = true;
+  $("rule-form").style.display = "flex";
+  $("rf-id").value = x ? x.id : "";
+  $("rf-id").disabled = !!x;
+  $("rf-weight").value = x ? x.weight : "0.5";
+  $("rf-text").value = x ? x.text : "";
+  $("rf-hint").value = x ? (x.hint || "") : "";
+  $("rf-tools").value = x ? (x.tools || []).join(", ") : "";
+  $("rf-plugin").value = x ? (x.plugin || "") : "";
+}
+
+function closeRuleForm() {
+  $("rule-form").style.display = "none";
+  _editing = false;
+  refresh();
+}
+
+async function saveRuleDef() {
+  const id = $("rf-id").value.trim();
+  if (!id) return;
+  const body = {
+    id, weight: parseFloat($("rf-weight").value) || 0.5,
+    text: $("rf-text").value.trim(), hint: $("rf-hint").value.trim(),
+    tools: $("rf-tools").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+    plugin: $("rf-plugin").value.trim()
+  };
+  const r = await api("/api/rules/define", body);
+  if (r.invalid_tools && r.invalid_tools.length) {
+    $("exec-hint").className = "hint warn";
+    $("exec-hint").textContent = "已丢弃无效工具引用：" + r.invalid_tools.join(" ");
+  }
+  closeRuleForm();
+}
+
+async function removeRuleDef(id) {
+  await api("/api/rules/remove", {id});
+  refresh();
+}
+
 async function refresh() {
   if (_executing || _editing) return;   // 执行/编辑期间暂停轮询，避免把未提交的 DOM 冲掉
   try {
-    const [o, r, l, gs] = await Promise.all([
-      api("/api/overview"), api("/api/results"), api("/log"), api("/api/goals")
+    const [o, r, l, gs, rs] = await Promise.all([
+      api("/api/overview"), api("/api/results"), api("/log"),
+      api("/api/goals"), api("/api/rules")
     ]);
     const c = o.counts, b = o.budget;
     $("c-nodes").textContent = `${c.nodes} / ${c.parents}`;
@@ -227,6 +332,7 @@ async function refresh() {
        ${x.status === "pending" ? `<button class="ok" onclick="execGoal('${esc(x.nid)}',this)">执行</button>` : ""}
        <button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
        </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
+    renderRules(rs);
     $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
       `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
        <td>${esc(x.msg)}</td></tr>`).join("");
@@ -254,6 +360,7 @@ let _executing = false;
 let _editing = false;
 let _catalog = [];
 let _knownTools = [];
+let _ruleCache = {};
 
 async function toggleRuleEdit(nid, btn) {
   const box = btn.closest(".tree-node");
