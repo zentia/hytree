@@ -532,6 +532,17 @@ def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
             n.data.pop("_title", None)
         return f"{nid} 标题 → {value or '（默认 id）'}", True
 
+    if kind == "set_brief":
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在", False
+        value = (op.get("value") or "").strip()
+        if value:
+            n.data["_brief"] = value
+        else:
+            n.data.pop("_brief", None)
+        return f"{nid} 职责说明 → {value or '（已清空）'}", True
+
     if kind == "set_goal":
         n = tree.nodes.get(nid)
         gid, value = op.get("gid", ""), (op.get("value") or "").strip()

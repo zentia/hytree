@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import store
 import web
 from decide import decide_step, render_state, tree_state_hash, next_tree_id
+from supervise import supervise_step
 from pathlib import Path
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -32,6 +33,8 @@ _SELF = sys.modules[__name__]
 HOST = os.environ.get("HYTREE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("HYTREE_PORT", "8765"))
 INTERVAL = float(os.environ.get("HYTREE_INTERVAL", "15"))
+# 监管模型独立调度周期（秒）：定期全树扫描，维护框架。默认 120s。
+SUPERVISE_INTERVAL = float(os.environ.get("HYTREE_SUPERVISE_INTERVAL", "120"))
 
 _lock = threading.Lock()          # 决策锁：保证全局只有一个自主决策在跑
 _events: list[str] = []           # 投喂事件队列（不直接改树，避免与决策 lost update）
@@ -40,8 +43,10 @@ _running = threading.Event()   # 服务运行标志（全程 set，不可用于�
 _kick: queue.Queue = queue.Queue()   # 唤醒信号：投喂入队 / 停止 时 put 一次
 _paused = threading.Event()
 _busy = threading.Event()
+_exec_waiting = threading.Event()   # 有手动执行请求在等决策锁：调度线程本轮让路
 _steps = {"n": 0, "skipped": 0}
 _last = {"state": None, "action": None}
+_last_supervise = {"ts": 0.0}   # 上次监管扫描的时间戳
 IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
 # 行为/异常线（承载层）：单日累计 API 调用上限，0 = 不限。
 # 免费额度下用途是空转告警而非省钱；只在决策步开始前检查，
@@ -100,7 +105,7 @@ def _drain_events():
 
 
 def _step():
-    """一个可调度单元：消费事件 → 加载最新树 → 单步自主决策 → 持久化。"""
+    """执行步：消费事件 → 加载最新树 → 执行模型单步（exec/refine/idle）→ 持久化。"""
     if _budget_exceeded():
         _budget_halted.set()
         raise RuntimeError(f"成本熔断：今日累计 API 调用已达上限 {DAILY_LIMIT}")
@@ -120,6 +125,27 @@ def _step():
             _busy.clear()
 
 
+def _supervise_step():
+    """监管步：定期全树扫描，维护框架（归类/职责/结构/规格/规范）。与执行步共用锁串行。"""
+    if _budget_exceeded():
+        _budget_halted.set()
+        raise RuntimeError(f"成本熔断：今日累计 API 调用已达上限 {DAILY_LIMIT}")
+    with _lock:
+        _busy.set()
+        try:
+            tree = store.load()
+            r = supervise_step(tree, verbose=True)
+            _last["action"] = "supervise:" + r["action"]
+            _last_supervise["ts"] = time.time()
+            return r
+        finally:
+            _busy.clear()
+
+
+def _due_for_supervise() -> bool:
+    return (time.time() - _last_supervise["ts"]) >= SUPERVISE_INTERVAL
+
+
 def _scheduler():
     while _running.is_set():
         # 次日额度自动恢复；熔断期间不写噪声日志、不触达 API
@@ -130,18 +156,26 @@ def _scheduler():
             else:
                 _wait_tick()
                 continue
-        # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step 里串行
+        # 手动执行请求在等锁时不再新开决策/监管步，避免用户点执行后干等
+        if _exec_waiting.is_set():
+            _wait_tick()
+            continue
+        # 不阻塞 HTTP：调度线程只负责触发，决策本身在 _step / _supervise_step 里串行
         if not _paused.is_set():
             try:
-                # 承载层熔断：模型刚判 idle、树状态未变、无投喂事件 → 不重复提问
-                if (IDLE_SKIP and not _events and _last["action"] in ("idle", "idle_skipped")):
-                    state = tree_state_hash(store.load())
-                    if state == _last["state"]:
-                        _steps["skipped"] += 1
-                        _last["action"] = "idle_skipped"
-                        _wait_tick()
-                        continue
-                _step()
+                # 监管模型独立周期：定期全树扫描维护框架，优先于执行步
+                if _due_for_supervise():
+                    _supervise_step()
+                else:
+                    # 承载层熔断：执行模型刚判 idle、树状态未变、无投喂事件 → 不重复提问
+                    if (IDLE_SKIP and not _events and _last["action"] in ("idle", "idle_skipped")):
+                        state = tree_state_hash(store.load())
+                        if state == _last["state"]:
+                            _steps["skipped"] += 1
+                            _last["action"] = "idle_skipped"
+                            _wait_tick()
+                            continue
+                    _step()
             except Exception as e:
                 store.log_service(datetime.now().isoformat(), None, None,
                                   "error", str(e), 0.0)
@@ -185,6 +219,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/rules":
             self._send(web.catalog())
+            return
+        if self.path == "/api/config":
+            self._send(web.config())
+            return
+        if self.path == "/api/progress":
+            self._send(web.progress())
             return
         if self.path == "/status":
             self._send({
@@ -239,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/verdict":
             r = web.verdict(body.get("gid", ""), body.get("action", ""))
             self._send(r, 200 if r.get("ok") else 400)
+        elif self.path == "/api/config/set":
+            self._send(web.set_config(body))
         elif self.path == "/step":
             try:
                 r = _step()
@@ -265,8 +307,19 @@ def _shutdown():
     server.shutdown()
 
 
+def _restore_config():
+    """库里的网页配置优先于默认 workspace；启动环境变量显式给定时以其为准。"""
+    saved = store.get_config("hytree_workspace", "")
+    if saved and not os.environ.get("HYTREE_WORKSPACE"):
+        os.environ["HYTREE_WORKSPACE"] = saved
+    n = store.recover_progress()
+    if n:
+        print(f"[startup] 恢复 {n} 个中断执行的目标为 pending", flush=True)
+
+
 def main():
     global server
+    _restore_config()
     _running.set()
     threading.Thread(target=_scheduler, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)

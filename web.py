@@ -6,25 +6,48 @@ hytree Web 控制台 —— 后端数据聚合（只读 + 验收动作）。
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import store
 import rules
+import tools
 
 
 def tree_payload(tree) -> list[dict]:
     """按根递归输出结构化树，供前端嵌套渲染。"""
+    def _split_result(result: str) -> tuple[str, str]:
+        """把 goal.result 拆成 (最终结论, 工具轨迹)。工具轨迹以 [工具轨迹] 标记分隔。"""
+        if not result:
+            return "", ""
+        marker = "[工具轨迹]"
+        if marker in result:
+            head, tail = result.split(marker, 1)
+            return head.strip(), tail.strip()
+        return result.strip(), ""
+
     def walk(node, depth):
         abs_ = node.data.get("_abstraction")
+        goals = []
+        for gid, g in node.goals.items():
+            if gid.startswith("_"):
+                continue
+            conclusion, trace = _split_result(g.result)
+            goals.append({
+                "gid": gid, "intent": g.intent, "status": g.status,
+                "clearer": bool(g.clearer),
+                "conclusion": conclusion, "trace": trace,
+            })
         return {
             "id": node.node_id, "layer": node.layer, "depth": depth,
             "model": node.model,
             "title": node.data.get("_title", ""),
+            "brief": node.brief,
             "manual": bool(node.data.get("_manual")),
             "rules": node.rules,
             "effective_rules": [x["id"] for x in rules.effective(node)],
             "category": abs_.category if abs_ else "",
-            "goals": [{"gid": gid, "intent": g.intent, "status": g.status,
-                       "clearer": bool(g.clearer)}
-                      for gid, g in node.goals.items() if not gid.startswith("_")],
+            "goals": goals,
             "children": [walk(c, depth + 1) for c in node.children],
         }
     return [walk(r, 0) for r in tree.roots]
@@ -173,14 +196,19 @@ def execute(node_id: str = "") -> dict:
     import service
     import executor
     from decide import merge_external_changes
-    with service._lock:
-        tree = store.load()
-        done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
-        handled, rule_nids, op_seqs = merge_external_changes(tree, protected=set(done.keys()))
-        store.save(tree)
-        store.clear_deletions(handled)
-        store.clear_rule_changes(rule_nids)
-        store.clear_tree_ops(op_seqs)
+    service._exec_waiting.set()
+    try:
+        with service._lock:
+            service._exec_waiting.clear()
+            tree = store.load()
+            done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
+            handled, rule_nids, op_seqs = merge_external_changes(tree, protected=set(done.keys()))
+            store.save(tree)
+            store.clear_deletions(handled)
+            store.clear_rule_changes(rule_nids)
+            store.clear_tree_ops(op_seqs)
+    finally:
+        service._exec_waiting.clear()
     return {"ok": True, "count": len(done),
             "done": {k: v[:140] for k, v in done.items()}}
 
@@ -193,3 +221,35 @@ def verdict(gid: str, action: str) -> dict:
     fields, expected = spec
     ok = store.update_goal(gid, expected=expected, **fields)
     return {"ok": ok, "gid": gid, "action": action}
+
+
+def progress() -> dict:
+    """执行中的实时轨迹，供网页轮询；含已结束目标的历史轨迹。"""
+    import service
+    items = store.get_progress()
+    return {"items": items,
+            "active": [x["gid"] for x in items if x["status"] == "running"],
+            "waiting": service._exec_waiting.is_set()}
+
+
+def config() -> dict:
+    """运行配置；workspace 以 tools.workspace() 当前实际生效值为准。"""
+    return {"workspace": str(tools.workspace()),
+            "env": os.environ.get("HYTREE_WORKSPACE", ""),
+            "saved": store.get_config("hytree_workspace", "")}
+
+
+def set_config(body: dict) -> dict:
+    """网页配置 workspace：即时改 os.environ 并落库，tools.workspace() 每次动态读，无需重启。"""
+    raw = (body.get("workspace") or "").strip().strip('"')
+    if raw:
+        p = Path(raw).resolve()
+        if not p.is_dir():
+            return {"ok": False, "error": f"目录不存在：{p}"}
+        raw = str(p)
+    store.set_config("hytree_workspace", raw)
+    if raw:
+        os.environ["HYTREE_WORKSPACE"] = raw
+    else:
+        os.environ.pop("HYTREE_WORKSPACE", None)
+    return {"ok": True, **config()}

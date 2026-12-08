@@ -4,20 +4,24 @@ hytree 子模型 runtime（承载基础设施层）—— tool-use 循环。
 用"纯文本 JSON 工具协议"，不依赖模型原生 function calling，
 因此对 hy4 / hy4-flash 都可靠。流程：
   模型输出 JSON 工具调用 → runtime 执行 → 结果回填 → 下一轮，
-直到模型输出 {"action":"final","content":"..."} 或达到 max_steps。
+直到模型输出 {"action":"final","content":"..."} 或触发熔断。
 
-max_steps / 超时属于基础设施层的熔断，不参与树的生长逻辑。
+熔断属于基础设施层的硬指标，不参与树的生长逻辑。
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from hunyuan import child_client
 import tools
 import rules
 
-MAX_STEPS = int(os.environ.get("HYTREE_MAX_STEPS", "6"))
+# 轮数只是死循环兜底，不是额度/预算：结束由模型输出 final 决定。
+MAX_STEPS = int(os.environ.get("HYTREE_MAX_STEPS", "60"))
+STALL_LIMIT = int(os.environ.get("HYTREE_STALL_LIMIT", "3"))
+MAX_SECONDS = float(os.environ.get("HYTREE_RUN_TIMEOUT", "900"))
 
 
 SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身、发挥最大能力、对结果负责。
@@ -42,7 +46,8 @@ SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身�
 规则：
 - 需要真实数据/执行结果时，必须调用工具，不要编造。
 - 每次只调用一个工具；工具结果会回填给你，再决定下一步。
-- 直接围绕目标取数，不要探索无关文件；工具轮数有限（{max_steps} 轮）。
+- 直接围绕目标取数，不要探索无关文件。
+- 工具调用次数由你自主决定；确认目标已落地后输出 final 结束，不要重复调用同一工具。
 - 最终答案应具体、完整、可执行。"""
 
 
@@ -55,14 +60,22 @@ def _parse(raw: str) -> dict | None:
         return None
 
 
+def _looks_like_call(raw: str) -> bool:
+    """协议输出但 JSON 损坏：不能当成自由文本结论。"""
+    s = raw.strip()
+    return '"action"' in s and ('"call"' in s or '"tool"' in s)
+
+
 def run(goal: str, model: str, scope: list[str] | None = None,
         max_steps: int = MAX_STEPS, verbose: bool = False,
         clearer: str = "", rules_text: str = "",
         allowed: list[str] | None = None,
-        plugins: list[str] | None = None) -> tuple[str, list[str], bool]:
+        plugins: list[str] | None = None,
+        brief: str = "", on_step=None) -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
+    brief 是本节点的自定义规范/职责说明，注入 system 作为背景设定。
     """
     client = child_client(model)
     allowed = allowed if allowed is not None else list(tools.REGISTRY)
@@ -71,20 +84,27 @@ def run(goal: str, model: str, scope: list[str] | None = None,
                          for n in allowed if n in tools.REGISTRY)
     system = SYSTEM_TEMPLATE.format(tools=describe_allowed(),
                                    workspace=str(tools.workspace()),
-                                   max_steps=max_steps,
                                    cmd_timeout=tools.COMMAND_TIMEOUT)
+    if brief:
+        system += "\n\n【本节点职责与背景】\n" + brief
     if rules_text:
         system += "\n\n【本次规范】\n" + rules_text
 
     trace: list[str] = []
+
+    def _log(line):
+        trace.append(line)
+        if on_step:
+            on_step(line)
 
     def emit(content, ok):
         # 规范声明的插件在承载层执行（实现放 workspace），不依赖模型自觉
         for name in (plugins or []):
             out = rules.run_plugin(name, content, goal)
             if out:
-                trace.append(f"[插件] {name} → {out[:160]}")
+                _log(f"[插件] {name} → {out[:160]}")
                 content += f"\n\n[{name}]\n{out}"
+        _log("[完成] 模型给出最终结论" if ok else "[失败] 未能给出最终结论")
         return content, trace, ok
 
     history = [f"目标：{goal}"]
@@ -94,12 +114,27 @@ def run(goal: str, model: str, scope: list[str] | None = None,
         # 父模型反哺的建议；父无强制力，采纳权在子模型
         history.append(f"父模型建议的更明确目标表述（仅供参考，采纳权在你）：{clearer}")
 
+    t_start = time.monotonic()
+    last_sig = ""
+    stall = 0
+    read_streak = 0
+    reason = "工具调用已达安全上限"
     for step in range(1, max_steps + 1):
+        if time.monotonic() - t_start > MAX_SECONDS:
+            reason = "执行时长已达上限"
+            break
         user = "\n\n".join(history)
         raw = client.chat(system, user)
         action = _parse(raw)
         if action is None:
-            # 模型没按协议输出 → 视为直接给出最终答案
+            if _looks_like_call(raw):
+                # 工具调用 JSON 损坏：给一次纠正机会，绝不把畸形 JSON 当结论
+                _log("[格式错误] 工具调用 JSON 无法解析，要求模型重新输出")
+                history.append(
+                    "你上一条输出的工具调用 JSON 格式损坏、无法解析。请重新输出一个合法 JSON："
+                    "{\"action\":\"call\",\"tool\":\"工具名\",\"args\":{...}} 或 "
+                    "{\"action\":\"final\",\"content\":\"最终答案\"}，不要输出其它文字。")
+                continue
             if verbose:
                 print(f"  [step {step}] 非协议输出，作为最终答案")
             return emit(raw, True)
@@ -115,22 +150,34 @@ def run(goal: str, model: str, scope: list[str] | None = None,
         else:
             result = tools.execute(name, args, {"model": model})
         line = f"step {step}: {name}({args}) → {result[:160]}"
-        trace.append(line)
+        _log(line)
         if verbose:
             print(f"  [{line}]")
         history.append(f"你调用了 {name}({json.dumps(args, ensure_ascii=False)})，结果：\n{result[:3000]}")
-    # 轮数用尽时再给一次收尾机会：只要求基于已有信息综合，不再调用工具。
-    # 否则前面所有取证都白费，直接返回固定失败文本。
+        # 软提醒：连续只取证不动手时，把模型从检索循环里拉回来
+        read_streak = read_streak + 1 if name in ("read_file", "list_files", "run_command") else 0
+        if read_streak and read_streak % 8 == 0:
+            history.append("【提醒】你已连续取证多轮。若信息已足够，请立即用 write_file 落地修改，"
+                           "然后输出 final 结束；不要继续在只读检索上消耗轮次。")
+        sig = name + "|" + json.dumps(args, ensure_ascii=False, sort_keys=True)
+        stall = stall + 1 if sig == last_sig else 0
+        last_sig = sig
+        if stall >= STALL_LIMIT:
+            reason = "连续多轮重复调用同一工具"
+            break
+    # 熔断后仍给一次收尾机会：只要求基于已有信息综合，不再调用工具。
     wrap = (
-        "工具调用轮数已用尽。请基于上面已获得的信息直接给出最终结论，"
+        f"{reason}。请基于上面已获得的信息直接给出最终结论，"
         "不要再调用工具。只输出 {\"action\":\"final\",\"content\":\"最终答案\"}；"
         "信息不足时明确写出未覆盖的部分，不要编造。"
     )
     raw = client.chat(system, "\n\n".join(history) + "\n\n" + wrap)
     action = _parse(raw)
-    trace.append("[收尾] 工具轮数用尽，基于已有信息综合")
+    _log(f"[收尾] {reason}，基于已有信息综合")
     if action is None:
+        if _looks_like_call(raw):
+            return emit("收尾时模型输出的工具调用 JSON 格式损坏，未能给出最终结论", False)
         return emit(raw, True)
     if action.get("action") == "final":
         return emit(action.get("content", ""), True)
-    return emit("工具轮数用尽后模型仍尝试调用工具，未能给出最终结论", False)
+    return emit(f"{reason}后模型仍尝试调用工具，未能给出最终结论", False)

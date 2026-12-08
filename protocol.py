@@ -79,6 +79,18 @@ class Node:
     def rules(self, value: list[str]):
         self.data["_rules"] = value
 
+    @property
+    def brief(self) -> str:
+        """本节点的自定义规范/职责说明（自由文本，如项目目录、职责范围）。
+
+        与 rules（全局规范目录的引用）不同：brief 是节点专属的、一段话的背景设定。
+        """
+        return self.data.get("_brief") or ""
+
+    @brief.setter
+    def brief(self, value: str):
+        self.data["_brief"] = value
+
     # 失真度：随层级递增。层级越高，抽象越深，失真越大。
     # 叶子(0)失真≈0；每升一层，失真增加。这决定了它"下命令"的资格。
     @property

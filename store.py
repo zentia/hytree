@@ -113,6 +113,17 @@ def _ensure_schema(conn: sqlite3.Connection):
             api_calls INTEGER DEFAULT 0,
             prompt_len INTEGER DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS config (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS exec_progress (
+            gid     TEXT PRIMARY KEY,
+            nid     TEXT NOT NULL,
+            started TEXT NOT NULL,
+            status  TEXT NOT NULL,
+            steps   TEXT NOT NULL DEFAULT '[]'
+        );
     """)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(rule_catalog)")}
     if "alias" not in cols:
@@ -385,6 +396,98 @@ def clear_deletions(gids: list[str]):
     try:
         with conn:
             conn.executemany("DELETE FROM deleted_goals WHERE gid=?", [(g,) for g in gids])
+    finally:
+        conn.close()
+
+
+def start_progress(gid: str, nid: str):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO exec_progress VALUES (?,?,?,?,?)",
+                         (gid, nid, datetime.now().isoformat(), "running", "[]"))
+    finally:
+        conn.close()
+
+
+def append_progress(gid: str, line: str):
+    conn = _connect()
+    try:
+        with conn:
+            row = conn.execute("SELECT steps FROM exec_progress WHERE gid=?", (gid,)).fetchone()
+            if row is None:
+                return
+            steps = json.loads(row[0])
+            steps.append(line)
+            conn.execute("UPDATE exec_progress SET steps=? WHERE gid=?",
+                         (json.dumps(steps[-40:], ensure_ascii=False), gid))
+    finally:
+        conn.close()
+
+
+def finish_progress(gid: str, status: str):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("UPDATE exec_progress SET status=? WHERE gid=?", (status, gid))
+    finally:
+        conn.close()
+
+
+def recover_progress() -> int:
+    """服务重启时把残留的 running 目标放回 pending，轨迹标记为中断。"""
+    conn = _connect()
+    try:
+        with conn:
+            gids = [r[0] for r in conn.execute(
+                "SELECT gid FROM exec_progress WHERE status='running'")]
+            if not gids:
+                return 0
+            conn.execute("UPDATE exec_progress SET status='failed' WHERE status='running'")
+            for nid, blob in conn.execute("SELECT node_id, goals FROM nodes").fetchall():
+                goals = json.loads(blob)
+                changed = False
+                for g in goals.values():
+                    if g.get("status") == "running":
+                        g["status"] = "pending"
+                        g["result"] = ""
+                        g["success_criteria"] = []
+                        changed = True
+                if changed:
+                    conn.execute("UPDATE nodes SET goals=? WHERE node_id=?",
+                                 (json.dumps(goals, ensure_ascii=False), nid))
+            return len(gids)
+    finally:
+        conn.close()
+
+
+def get_progress() -> list[dict]:
+    conn = _connect()
+    try:
+        return [{"gid": g, "nid": n, "started": s, "status": st,
+                 "steps": json.loads(steps)}
+                for g, n, s, st, steps in conn.execute(
+                    "SELECT gid, nid, started, status, steps FROM exec_progress "
+                    "ORDER BY started DESC LIMIT 30")]
+    finally:
+        conn.close()
+
+
+def get_config(key: str, default: str = "") -> str:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT value FROM config WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+    finally:
+        conn.close()
+
+
+def set_config(key: str, value: str) -> bool:
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO config VALUES (?,?)", (key, value))
+        return True
     finally:
         conn.close()
 

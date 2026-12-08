@@ -21,16 +21,19 @@ from core import Tree
 from hunyuan import child_client, HY_CHILD_MODEL
 import runtime
 import rules
+import store
 
 
-def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
+def execute_goal(node: Node, goal: Goal, on_step=None) -> tuple[str, list[str], bool]:
     """用该子模型被指派的规格执行单个目标，返回 (结果, 工具轨迹, 是否正常完成)。
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
+    on_step 把每一步工具调用实时上报，供网页展示执行中的细节。
     """
     text, allowed, plugins = rules.resolve(node)
     return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
-                       rules_text=text, allowed=allowed, plugins=plugins)
+                       rules_text=text, allowed=allowed, plugins=plugins,
+                       brief=node.brief, on_step=on_step)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
@@ -63,7 +66,11 @@ def execute_node(tree: Tree, node_id: str) -> dict:
     for gid, goal in node.goals.items():
         if gid.startswith("_") or goal.status != "pending":
             continue
-        result, trace, ok = execute_goal(node, goal)
+        store.start_progress(gid, node_id)
+        store.update_goal(gid, expected={"pending"}, status="running")
+        def on_step(line, _gid=gid):
+            store.append_progress(_gid, line)
+        result, trace, ok = execute_goal(node, goal, on_step=on_step)
         goal.result = result
         if trace:
             goal.result += "\n\n[工具轨迹]\n" + "\n".join(trace)
@@ -71,6 +78,9 @@ def execute_node(tree: Tree, node_id: str) -> dict:
         parent = node.parent
         if ok and parent is not None:
             goal.success_criteria = suggest_criteria(tree, node, goal)
+        store.update_goal(gid, status=goal.status, result=goal.result,
+                          success_criteria=goal.success_criteria)
+        store.finish_progress(gid, goal.status)
         done[gid] = goal.result[:100]
     return done
 
