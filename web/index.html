@@ -342,13 +342,23 @@ function layoutTree(tree) {
     }
   };
   walk(tree, "", 0);
+  // 位置按完整树分配，折叠只影响可见性，不改变其它节点的自动布局
   const counters = {};
   _pos = {};
   out.forEach(n => {
     const i = counters[n.depth] = (counters[n.depth] || 0) + 1;
     _pos[n.id] = saved[n.id] || {x: 30 + n.depth * COL, y: 24 + (i - 1) * ROW};
   });
-  return out;
+  if (!_collapsed.size) return out;
+  const parentOf = Object.fromEntries(out.map(n => [n.id, n.parent]));
+  return out.filter(n => {
+    let cur = parentOf[n.id];
+    while (cur) {
+      if (_collapsed.has(cur)) return false;
+      cur = parentOf[cur];
+    }
+    return true;
+  });
 }
 
 function portY(id) { return (_pos[id] || {y: 0}).y + 26; }
@@ -382,7 +392,10 @@ function cardHtml(n) {
   const d = _ruleDetail[n.id] || {};
   let h = `<div class="node-card" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
   h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
-  h += `<div class="head"><span class="nid">${esc(n.node.title || n.id)}</span>
+  h += `<div class="head">`;
+  if (isParent) h += `<button class="branchbtn" title="展开/折叠子节点"
+    onclick="toggleBranch('${esc(n.id)}')">${_collapsed.has(n.id) ? "▸ " + (n.node.children || []).length : "▾"}</button>`;
+  h += `<span class="nid">${esc(n.node.title || n.id)}</span>
     ${n.node.title ? `<span class="tags">${esc(n.id)}</span>` : ""}
     <span class="role">${isParent ? "父" : "子"}${n.node.manual ? " · 人工" : ""}</span>
     ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
@@ -497,6 +510,10 @@ $("tree").addEventListener("wheel", e => {
          e.clientX - box.left, e.clientY - box.top);
 }, {passive: false});
 
+try {
+  const c = JSON.parse(localStorage.getItem("hytree_collapsed") || "[]");
+  if (Array.isArray(c)) _collapsed = new Set(c);
+} catch (e) {}
 loadView();
 
 function nodeHtml(n, root) {
@@ -786,7 +803,9 @@ function toggleFullscreen() {
 function toggleBranch(nid) {
   if (_collapsed.has(nid)) _collapsed.delete(nid);
   else _collapsed.add(nid);
-  refresh();
+  try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+  if (_selectedNode && !_flat.find(x => x.id === _selectedNode)) closeInspector();
+  renderCanvas(_canvasTree);
 }
 
 function toggleNodeRules(nid) {
