@@ -691,6 +691,7 @@ def clear_rule_changes(nids: list[str]):
         conn.close()
 
 
+@readonly_retry
 def delete_goal(gid: str) -> bool:
     """局部删除单个 Goal，不做全量快照覆盖（与 update_goal 同理）。
 

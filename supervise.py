@@ -79,22 +79,18 @@ SYSTEM_PROMPT = (
     "- merge 只用于两个游离根催生新父；absorb 把游离节点收编进已有父；"
     "rebalance 只在目标重心明显漂移时用。\n"
     "- 【修复目标与近期尝试】是承载层给出的客观事实：判断『是否已派发/是否重复派发』只以它为准，"
-    "不要因为【最近历史动作】里出现过 plant 就推断已经派发过。该段为（无）且【编译状态】为 FAIL 时，"
-    "必须 plant，不得选 idle。\n"
-    "- 该段里已有 [failed] 的同类尝试时：若【编译状态】未变化且没有新的修复策略，"
-    "不要简单重复 plant；确需重派时 intent 必须写清上次失败原因与本次策略差异。\n"
+    "不要因为【最近历史动作】里出现过 plant 就推断已经派发过。\n"
+    "- 该段里已有 [failed] 的同类尝试时：若没有新的修复策略，不要简单重复 plant；"
+    "确需重派时 intent 必须写清上次失败原因与本次策略差异。\n"
     "- 标有 [熔断] 的节点表示承载层已禁止自动维护：不要对它 plant / tune_rules / tune_brief，"
     "也不要为了绕过熔断去 expand 或换节点重复派发同一编译错误。"
     "对该【熔断节点】选 idle，让人工先修复编译根因或清理失败目标；"
     "熔断只约束该节点，不阻止处理【已执行目标结论摘要】里其它节点的未完成事项。\n"
-    "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
-    "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
-    "优先按【工程事实】里的包/模块路径精确匹配节点代码锚点；找不到明确归属的节点时，"
-    "不要靠标题字面相似（如把「资源导入」错误派给「资源包导出」）硬派发。"
-    "node 必须填 render_scan 行首的 N 开头节点 id，不要填中文标题；"
-    "intent 开头写明归属依据（错误路径落在哪个节点的职责或代码锚点范围内），再写错误码、文件、行号"
-    "与修复要求，并明确要求改完重新编译验证。监管自己不改代码（没有工具），由执行模型执行该目标；"
-    "已有同类 pending 修复目标时不要重复 plant。FAIL 未派发修复目标前不要选 idle、不要 expand。\n"
+    "- 【编译状态】是承载层给出的只读工程状态，不是分工，也不是框架维护事项："
+    "编译错误/构建失败有唯一客观判据（编译检查 exit=0），不需要模型翻译成目标描述。"
+    "【绝对禁止】为编译错误或构建失败 plant 修复目标，也不要用 expand / tune_brief / tune_rules "
+    "绕道把报错塞进树或职责里；每次执行后的 verify() 验收兜底已经是硬门禁，"
+    "编译错误由人工或构建流程修复，结论与错误详情留在结论文件供查阅。\n"
     "- 【验收失败教训】是人工拒绝执行结果时沉淀的硬事实。某节点若因同类问题被拒，"
     "应优先用 tune_rules / briefs 把教训写成规范或职责要求（例如要求改动覆盖枚举、"
     "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
@@ -117,17 +113,16 @@ SYSTEM_PROMPT = (
     "已有职责的节点绝对不要放进 items。每段 brief 必须紧扣该节点标题的含义，"
     "写清工作范围与交付物，不得改成与标题无关的内容。\n"
     "- 【优先做最需维护的一步】按此顺序判断：\n"
-    "  0) 【编译状态】FAIL 且尚未派发修复目标 → plant（最高优先级）；\n"
-    "  1) 【已执行目标结论摘要】有未完成事项且该节点未 [熔断] → plant 补齐目标"
-    "或 tune_brief / tune_rules 写清交付物（仅次编译 FAIL）；\n"
-    "  2) 有游离节点 → 先归类（merge/absorb）；\n"
-    "  3) briefs（补职责）与 expand（补子分工）是两条并行的维护线，必须【交替推进】："
+    "  0) 【已执行目标结论摘要】有未完成事项且该节点未 [熔断] → plant 补齐目标"
+    "或 tune_brief / tune_rules 写清交付物（最高优先级）；\n"
+    "  1) 有游离节点 → 先归类（merge/absorb）；\n"
+    "  2) briefs（补职责）与 expand（补子分工）是两条并行的维护线，必须【交替推进】："
     "若最近动作里有 briefs 则本轮优先 expand，若最近动作里有 expand 或还没有任何动作"
     "且【维护摘要】有建议 expand 的父节点，则本轮优先 expand；否则用 briefs 批量补职责。"
     "不要连续多轮只做其中一件，职责缺失未清零不代表不能 expand。\n"
-    "  4) 有未指派规格 → assign；\n"
-    "  5) 单个职责含糊 → tune_brief；有空节点 → prune；\n"
-    "  6) 以上都无事可做时才 idle。职责缺失未清零、或仍有建议 expand 的父节点时不要选 idle。\n"
+    "  3) 有未指派规格 → assign；\n"
+    "  4) 单个职责含糊 → tune_brief；有空节点 → prune；\n"
+    "  5) 以上都无事可做时才 idle。职责缺失未清零、或仍有建议 expand 的父节点时不要选 idle。\n"
     "- 不要重复历史里已做过的相同动作；已有职责的人工节点不要再 tune_brief。\n"
 )
 
@@ -280,6 +275,8 @@ def engineering_facts(tree: Tree) -> str:
 
 
 REPAIR_FAIL_LIMIT = 3
+_COMPILE_ERR = re.compile(r"CS\d{3,}|修复编译错误|修复编译检查|编译检查失败|"
+                          r"CommandNotFoundException|Build failed", re.I)
 
 
 def conclusion_digest(tree: Tree, limit: int = 8) -> str:
@@ -521,6 +518,9 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
         nid, intent = action.get("node", ""), (action.get("intent") or "").strip()
         if not intent:
             return "plant 无效：intent 为空"
+        if _COMPILE_ERR.search(intent):
+            return ("plant 拒绝：编译错误/构建失败是工程状态，不是分工目标；"
+                    "承载层禁止为其派发目标，由人工或构建流程修复（verify 验收兜底已覆盖）")
         node = tree.nodes.get(nid)
         if node is None and nid:
             # 监管模型偶尔把中文标题当 id 填，按标题回查一次
