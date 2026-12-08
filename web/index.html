@@ -175,7 +175,8 @@
           <div class="hint" id="rf-known"></div>
         </div>
         <div class="rule-list" id="rule-list"></div>
-        <div class="hint" id="rule-nodes"></div>
+        <div class="hint" style="margin-top:14px">节点引用的规范（父链合并后按权重排序）</div>
+        <div class="rule-list" id="rule-nodes"></div>
       </section>
     </div>
   </div>
@@ -226,9 +227,34 @@ function itemHtml(it, kind) {
       <div class="actions">${btns}</div></div></li>`;
 }
 
-function renderRules(rs) {
+function flattenTree(nodes, parent = "") {
+  const out = [];
+  for (const n of nodes || []) {
+    out.push({id: n.id, own: n.rules || [], effective: n.effective_rules || [], parent});
+    out.push(...flattenTree(n.children, n.id));
+  }
+  return out;
+}
+
+function renderRules(rs, tree) {
   const list = rs.rules || [];
   _ruleCache = Object.fromEntries(list.map(x => [x.id, x]));
+  // 明细完全由 /api/overview 的树数据 + /api/rules 的目录推出，
+  // 不依赖后端新增字段，旧服务也能显示。
+  const detail = {};
+  for (const n of flattenTree(tree)) {
+    const eff = n.effective.filter(x => _ruleCache[x]);
+    const items = eff.map(x => _ruleCache[x]);
+    const tools = [...new Set(items.flatMap(x => x.tools || []))];
+    const plugins = items.map(x => x.plugin).filter(Boolean);
+    detail[n.id] = {
+      own: n.own, inherited: eff.filter(x => !n.own.includes(x)),
+      effective: eff, weights: Object.fromEntries(items.map(x => [x.id, x.weight])),
+      tools: eff.length ? tools : (rs.known_tools || []),
+      plugins, parent: n.parent, openAll: !eff.length
+    };
+  }
+  _ruleDetail = detail;
   $("rules-count").textContent = list.length;
   $("rule-list").innerHTML = list.length ? list.map(x =>
     `<div class="rule-item"><div class="top">
@@ -242,16 +268,54 @@ function renderRules(rs) {
      <div class="tags">工具：${esc((x.tools || []).join(", ") || "（无）")}
        ${x.plugin ? ` · 插件：${esc(x.plugin)}` : ""}</div>
      </div>`).join("") : '<div class="empty">规范目录为空</div>';
-  const nodes = rs.nodes || {};
-  $("rule-nodes").textContent = "节点规范：" +
-    (Object.keys(nodes).length
-      ? Object.entries(nodes).map(([k, v]) => `${k}=[${(v || []).join(",") || "无"}]`).join("  ")
-      : "（无节点）");
+  $("rule-nodes").innerHTML = Object.keys(detail).length
+    ? Object.entries(detail).map(([nid, d]) =>
+        `<div class="rule-item"><div class="top">
+           <span class="rid">${esc(nid)}</span>
+           ${d.parent ? `<span class="w">父 ${esc(d.parent)}</span>` : ""}
+           <span class="w">${d.effective.length} 条有效</span>
+           <span class="spacer" style="flex:1"></span>
+           <button onclick="openNodeRuleForm('${esc(nid)}',this)">改规范</button>
+         </div>
+         <div class="tags">自身：${esc(d.own.join(", ") || "—")}</div>
+         <div class="tags">继承：${esc(d.inherited.join(", ") || "—")}</div>
+         <div class="txt">有效：${esc(d.effective.length
+           ? d.effective.map(x => `${x}(w=${d.weights[x]})`).join("  ") : "—")}</div>
+         <div class="tags">开启工具：${esc(d.tools.join(", ") || "—")}
+           ${d.plugins.length ? ` · 插件：${esc(d.plugins.join(", "))}` : ""}
+           ${d.openAll ? "（无规范时放开全部）" : ""}</div>
+        </div>`).join("")
+    : '<div class="empty">（无节点）</div>';
   $("rf-known").textContent = "已有工具引用：" + (rs.known_tools || []).join(" ") +
     "；新实现放 workspace，用 run_command 调用";
 }
 
 function openRuleFormById(id) { openRuleForm(_ruleCache[id] || null); }
+
+function openNodeRuleForm(nid, btn) {
+  const card = btn.closest(".rule-item");
+  const old = card.querySelector(".node-rule-edit");
+  if (old) { old.remove(); _editing = false; return; }
+  _editing = true;
+  const d = _ruleDetail[nid] || {};
+  const div = document.createElement("div");
+  div.className = "node-rule-edit feed";
+  div.style.marginTop = "6px";
+  div.innerHTML = `<input type="text" value="${esc((d.own || []).join(", "))}"
+      placeholder="规范 id，逗号分隔" />
+    <button class="primary" onclick="saveNodeRules('${esc(nid)}',this)">保存</button>`;
+  card.appendChild(div);
+}
+
+async function saveNodeRules(nid, btn) {
+  const box = btn.closest(".node-rule-edit");
+  const ids = box.querySelector("input").value
+    .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+  btn.disabled = true;
+  await api("/api/rules/set", {node: nid, rules: ids});
+  _editing = false;
+  refresh();
+}
 
 function openRuleForm(x) {
   _catalog = [];
@@ -332,7 +396,7 @@ async function refresh() {
        ${x.status === "pending" ? `<button class="ok" onclick="execGoal('${esc(x.nid)}',this)">执行</button>` : ""}
        <button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
        </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
-    renderRules(rs);
+    renderRules(rs, o.tree || []);
     $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
       `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
        <td>${esc(x.msg)}</td></tr>`).join("");
@@ -361,6 +425,7 @@ let _editing = false;
 let _catalog = [];
 let _knownTools = [];
 let _ruleCache = {};
+let _ruleDetail = {};
 
 async function toggleRuleEdit(nid, btn) {
   const box = btn.closest(".tree-node");

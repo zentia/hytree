@@ -101,9 +101,26 @@ def all_goals(tree=None) -> list[dict]:
 
 
 def catalog() -> dict:
+    tree = store.load()
+    detail = {}
+    for nid, node in tree.nodes.items():
+        eff = rules.effective(node)
+        eff_ids = [x["id"] for x in eff]
+        resolved = rules.resolve(node)
+        tools, plugins = resolved[1], resolved[2]
+        detail[nid] = {
+            "own": node.rules,
+            "inherited": [x for x in eff_ids if x not in node.rules],
+            "effective": eff_ids,
+            "weights": {x["id"]: x["weight"] for x in eff},
+            "tools": tools,
+            "plugins": plugins,
+            "parent": node.parent.node_id if node.parent else "",
+        }
     return {"rules": [dict(v, id=k) for k, v in rules.catalog().items()],
             "known_tools": rules.ALL_TOOLS,
-            "nodes": {nid: n.rules for nid, n in store.load().nodes.items()}}
+            "nodes": {nid: n.rules for nid, n in tree.nodes.items()},
+            "node_detail": detail}
 
 
 def define_rule(rule_id: str, fields: dict) -> dict:
