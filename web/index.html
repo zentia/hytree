@@ -893,7 +893,7 @@ async function submitTreeEdit(nid, op) {
   const r = await api("/api/tree/edit", body);
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已应用" : "操作失败");
-  refresh();
+  refresh(true);
 }
 
 function closeCanvasMenu() {
@@ -924,7 +924,7 @@ async function ctxCreate(parent, x, y) {
   }
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
-  refresh();
+  refresh(true);
 }
 
 async function ctxDelete(nid) {
@@ -942,7 +942,7 @@ async function ctxDelete(nid) {
   const hint = $("exec-hint");
   hint.className = "hint " + (r.ok ? "done" : "err");
   hint.textContent = r.msg || (r.ok ? "已删除" : "删除失败");
-  refresh();
+  refresh(true);
 }
 
 function startInspectorEdit(type, gid) {
@@ -966,7 +966,7 @@ async function saveInspectorEdit() {
   _inspectorEdit = null;
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已保存" : "保存失败");
-  refresh();
+  refresh(true);
 }
 
 function renderLinkBar() {
@@ -1021,7 +1021,7 @@ async function applyLinkEdit() {
   _selectedLink = null;
   $("exec-hint").className = "hint done";
   $("exec-hint").textContent = "连线两端已更新";
-  refresh();
+  refresh(true);
 }
 
 async function breakLink() {
@@ -1030,7 +1030,7 @@ async function breakLink() {
   _selectedLink = null;
   $("exec-hint").className = "hint done";
   $("exec-hint").textContent = "连线已断开（子节点变为游离根）";
-  refresh();
+  refresh(true);
 }
 
 function selectNode(nid) {
@@ -1322,9 +1322,15 @@ async function removeRuleDef(id) {
   refresh();
 }
 
-let _refreshing = false;
-async function refresh() {
-  if (_refreshing || _executing || _editing || _drag || _link || _panning || _inspectorEdit) return;   // 防重入 + 执行/编辑/拖拽期间暂停轮询
+let _refreshing = false, _refreshPending = false, _pendingForce = false;
+async function refresh(force = false) {
+  // 撞上正在进行的轮询时排队，绝不静默丢弃人工操作后的刷新
+  if (_refreshing) {
+    _refreshPending = true;
+    _pendingForce = _pendingForce || force;
+    return;
+  }
+  if (!force && (_executing || _editing || _drag || _link || _panning || _inspectorEdit)) return;
   _refreshing = true;
   try {
     const [o, r, l, gs, rs, pg] = await Promise.all([
@@ -1354,7 +1360,7 @@ async function refresh() {
     $("updated").textContent = "更新于 " + new Date().toLocaleTimeString();
     $("feed-hint").textContent = `事件入队，由下一个决策步消费。待消费 ${o.pending_events} 条 · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
     const h = treeHash(o.tree || []);
-    if (h !== _treeHash) {
+    if (force || h !== _treeHash) {
       _treeHash = h;
       // 树变了才重算规范明细与节点 id 列表、才重建画布（最大开销都在这）
       prepareRules(rs, o.tree || []);
@@ -1390,6 +1396,11 @@ async function refresh() {
     $("badge").textContent = "服务不可达"; $("badge").className = "badge halt";
   } finally {
     _refreshing = false;
+    if (_refreshPending) {
+      const f = _pendingForce;
+      _refreshPending = false; _pendingForce = false;
+      refresh(f);
+    }
   }
 }
 
@@ -1593,7 +1604,7 @@ document.addEventListener("keydown", e => {
     toggleSidebar();
 });
 refresh();
-setInterval(refresh, 8000);
+setInterval(() => refresh(), 8000);
 </script>
 </body>
 </html>
