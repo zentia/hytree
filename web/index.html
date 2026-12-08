@@ -167,7 +167,7 @@ function itemHtml(it, kind) {
     ? `<button class="ok" onclick="verdict('${esc(it.gid)}','accept',this)">通过</button>
        <button class="warn" onclick="verdict('${esc(it.gid)}','reject',this)">拒绝</button>
        <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`
-    : `<button onclick="verdict('${esc(it.gid)}','retry',this)">重试</button>
+    : `<button class="ok" onclick="retryAndExec('${esc(it.gid)}','${esc(it.nid)}',this)">重试并执行</button>
        <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`;
   return `<li><div class="item-top"><div class="txt">
       <div class="intent">${esc(it.intent)}</div>
@@ -275,6 +275,21 @@ async function runExec(body, label, btn) {
 
 function execGoal(nid, btn) { return runExec({node: nid}, nid, btn); }
 function execAll(btn) { return runExec({}, "全部待办", btn); }
+
+// failed 目标不在 pending 里，"执行/执行全部待办"都跑不到；
+// 先把状态放回 pending，再立即执行，避免两步操作卡住。
+async function retryAndExec(gid, nid, btn) {
+  if (_executing) return;
+  btn.disabled = true;
+  try {
+    const r = await api("/api/verdict", {gid, action: "retry"});
+    if (!r.ok) { $("exec-hint").className = "hint err";
+      $("exec-hint").textContent = `${gid} 状态不允许重试`; return; }
+    await runExec({node: nid}, nid, btn);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 async function delGoal(gid, btn) {
   if (!confirm("确认删除目标 " + gid + " ？此操作不可撤销。")) return;
