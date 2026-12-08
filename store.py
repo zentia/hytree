@@ -24,6 +24,7 @@ from protocol import Abstraction, AdviceLevel, Goal, Node
 
 DB_PATH = Path(os.environ.get("HYTREE_DB") or (Path(__file__).parent / "hytree.db"))
 LEGACY_JSON = Path(__file__).parent / "tree.json"
+_SCHEMA_READY: dict[str, bool] = {}
 
 
 def _connect() -> sqlite3.Connection:
@@ -37,7 +38,13 @@ def _connect() -> sqlite3.Connection:
             conn.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError:
             pass
-    _ensure_schema(conn)
+    # schema 是 DDL 写操作，每次连接都跑会在高并发/多进程下撞写锁
+    # （日志实测 sqlite3.OperationalError: attempt to write a readonly database）。
+    # 每个进程对每个库只检查一次，后续连接纯读写。
+    key = str(DB_PATH)
+    if not _SCHEMA_READY.get(key):
+        _ensure_schema(conn)
+        _SCHEMA_READY[key] = True
     return conn
 
 
