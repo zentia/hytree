@@ -135,7 +135,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 **工具引用与插件**：`tools` 只引用 `tools.REGISTRY` 里**已有的工具名**（`rules.filter_tools` 会丢弃无效引用）；需要新能力时把实现放到 `workspace/`，用已有的 `run_command` 调用，不往注册表加硬编码项。`plugin` 声明承载层后处理，实现放 `workspace/plugins/<name>.py`，由 `runtime.emit` 在所有返回点统一执行，不存在则忽略。
 
-**人工修改规范**：Web 每个节点行的「改规范」按钮（内联输入、逗号分隔 id，编辑期间暂停轮询）、REPL `rl` 列目录 / `sr <节点> <id,...>` 修改、CLI `agent.py rules`，以及 `GET /api/rules`（目录与各节点规范）、`POST /api/rules/set {"node":...,"rules":[...]}`。非法 id 由 `rules.normalize` 丢弃。
+**人工修改规范**：Web 树节点展开面板里的「改规范」（**多选下拉列表选规范 ID**，显示权重、预选自身规范，Ctrl/Shift 多选，编辑期间暂停轮询）；规范目录表单里的工具引用同样是多选下拉、REPL `rl` 列目录 / `sr <节点> <id,...>` 修改、CLI `agent.py rules`，以及 `GET /api/rules`（目录与各节点规范）、`POST /api/rules/set {"node":...,"rules":[...]}`。非法 id 由 `rules.normalize` 丢弃。
 
 人工修改走 `store.set_node_rules` **局部更新** `data["_rules"]` 并写 `rule_changes` 显式记录；决策步提交前由 `merge_external_changes` 应用该记录、提交后只清已处理的，避免被全量 save 覆盖。另外 `_apply_assignments` **只给尚无规范的节点写入**（缓存签名不含规范），因此人工修改与 `tune_rules` 的结果不会被 `assign` 缓存覆盖回去。
 

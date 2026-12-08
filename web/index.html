@@ -61,6 +61,10 @@
   .ruleedit { margin: 6px 0 8px 20px; padding: 8px; background: var(--bg);
               border: 1px solid var(--line); border-radius: 6px; }
   .ruleedit input { flex: 1; }
+  .rsel { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+          border-radius: 6px; padding: 4px; width: 100%; min-height: 84px; }
+  .rsel option { padding: 2px 5px; border-radius: 3px; }
+  .rsel option:checked { background: var(--accent); color: #0b1020; }
   .ruleedit .feed { display: flex; gap: 6px; }
   .ruleedit .hint { margin-top: 6px; word-break: break-all; }
   .rule-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;
@@ -166,7 +170,7 @@
           <input type="text" id="rf-id" placeholder="规范 id" />
           <div class="feed">
             <input type="text" id="rf-weight" placeholder="权重 0~1" style="max-width:110px" />
-            <input type="text" id="rf-tools" placeholder="工具引用，逗号分隔" />
+            <select multiple id="rf-tools" class="rsel" size="4"></select>
             <input type="text" id="rf-plugin" placeholder="插件名（可空）" />
           </div>
           <input type="text" id="rf-text" placeholder="约束文本" />
@@ -264,6 +268,7 @@ function flattenTree(nodes, parent = "") {
 
 function prepareRules(rs, tree) {
   _knownTools = rs.known_tools || [];
+  _catalog = rs.rules || [];
   _ruleCache = Object.fromEntries((rs.rules || []).map(x => [x.id, x]));
   // 明细完全由 /api/overview 的树数据 + /api/rules 的目录推出，
   // 不依赖后端新增字段，旧服务也能显示。
@@ -304,33 +309,7 @@ function renderRuleList(rs) {
 
 function openRuleFormById(id) { openRuleForm(_ruleCache[id] || null); }
 
-function openNodeRuleForm(nid, btn) {
-  const card = btn.closest(".rule-item");
-  const old = card.querySelector(".node-rule-edit");
-  if (old) { old.remove(); _editing = false; return; }
-  _editing = true;
-  const d = _ruleDetail[nid] || {};
-  const div = document.createElement("div");
-  div.className = "node-rule-edit feed";
-  div.style.marginTop = "6px";
-  div.innerHTML = `<input type="text" value="${esc((d.own || []).join(", "))}"
-      placeholder="规范 id，逗号分隔" />
-    <button class="primary" onclick="saveNodeRules('${esc(nid)}',this)">保存</button>`;
-  card.appendChild(div);
-}
-
-async function saveNodeRules(nid, btn) {
-  const box = btn.closest(".node-rule-edit");
-  const ids = box.querySelector("input").value
-    .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-  btn.disabled = true;
-  await api("/api/rules/set", {node: nid, rules: ids});
-  _editing = false;
-  refresh();
-}
-
 function openRuleForm(x) {
-  _catalog = [];
   _editing = true;
   $("rule-form").style.display = "flex";
   $("rf-id").value = x ? x.id : "";
@@ -338,7 +317,10 @@ function openRuleForm(x) {
   $("rf-weight").value = x ? x.weight : "0.5";
   $("rf-text").value = x ? x.text : "";
   $("rf-hint").value = x ? (x.hint || "") : "";
-  $("rf-tools").value = x ? (x.tools || []).join(", ") : "";
+  const sel = $("rf-tools");
+  sel.innerHTML = _knownTools.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  const chosen = x ? (x.tools || []) : [];
+  [...sel.options].forEach(o => { o.selected = chosen.includes(o.value); });
   $("rf-plugin").value = x ? (x.plugin || "") : "";
 }
 
@@ -354,7 +336,7 @@ async function saveRuleDef() {
   const body = {
     id, weight: parseFloat($("rf-weight").value) || 0.5,
     text: $("rf-text").value.trim(), hint: $("rf-hint").value.trim(),
-    tools: $("rf-tools").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+    tools: [...$("rf-tools").selectedOptions].map(o => o.value),
     plugin: $("rf-plugin").value.trim()
   };
   const r = await api("/api/rules/define", body);
@@ -454,12 +436,14 @@ async function toggleRuleEdit(nid, btn) {
   const ids = (_ruleDetail[nid] || {}).own || [];
   const div = document.createElement("div");
   div.className = "ruleedit";
-  div.innerHTML = `<div class="feed">
-      <input type="text" value="${esc(ids.join(", "))}" placeholder="规范 id，逗号分隔" />
+  const opts = _catalog.map(r =>
+    `<option value="${esc(r.id)}" ${ids.includes(r.id) ? "selected" : ""}>${esc(r.id)} (w=${esc(r.weight)})</option>`).join("");
+  div.innerHTML = `<select multiple class="rsel" size="${Math.min(Math.max(_catalog.length, 3), 8)}">${opts}</select>
+    <div class="feed" style="margin-top:6px">
       <button class="primary" onclick="saveRules('${esc(nid)}',this)">保存</button>
       <button onclick="cancelRuleEdit(this)">取消</button>
-    </div><div class="hint">可选规范：${esc(_catalog.map(r => r.id + "(w=" + r.weight + ")").join(" ")) || "（目录未取到，可手填 id）"}
-      <br>已有工具引用：${esc(_knownTools.join(" ")) || "（未取到）"}；新实现放 workspace，用 run_command 调用</div>`;
+    </div><div class="hint">按住 Ctrl / Shift 多选；已选为高亮项。
+      新实现放 workspace，用 run_command 调用已有工具通道。</div>`;
   box.insertBefore(div, box.children[1] || null);
 }
 
@@ -471,8 +455,7 @@ function cancelRuleEdit(btn) {
 
 async function saveRules(nid, btn) {
   const box = btn.closest(".ruleedit");
-  const raw = box.querySelector("input").value;
-  const ids = raw.split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
+  const ids = [...box.querySelector("select").selectedOptions].map(o => o.value);
   btn.disabled = true;
   await api("/api/rules/set", {node: nid, rules: ids});
   _editing = false;
