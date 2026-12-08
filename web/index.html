@@ -79,6 +79,13 @@
   .port { position: absolute; top: 20px; width: 12px; height: 12px; border-radius: 50%;
     background: var(--accent); border: 2px solid var(--panel); }
   .port.in { left: -7px; } .port.out { right: -7px; cursor: crosshair; background: var(--warn); }
+  #tree-section.fullscreen { position: fixed; inset: 0; z-index: 1000; margin: 0;
+    border: none; border-radius: 0; padding: 18px 24px; background: var(--panel);
+    display: flex; flex-direction: column; overflow: hidden; }
+  #tree-section.fullscreen .canvas { flex: 1; height: auto; }
+  #tree-section.fullscreen > h2 { flex: none; }
+  #tree-section.fullscreen > .rule-form,
+  #tree-section.fullscreen > .hint { flex: none; }
 
   .node-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .nid { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
@@ -174,9 +181,10 @@
 
   <div class="grid">
     <div>
-      <section>
+      <section id="tree-section">
         <h2>模型树 <span class="count" id="tree-count"></span>
           <span class="spacer"></span>
+          <button onclick="toggleFullscreen()" id="fs-btn">全屏</button>
           <button class="primary" onclick="openCreateNode()">新建节点</button>
         </h2>
         <div class="rule-form" id="create-node" style="display:none">
@@ -255,7 +263,7 @@ async function api(path, body) {
 }
 
 const NODE_W = 228, COL = 290, ROW = 150;
-let _pos = {}, _flat = [], _drag = null, _link = null;
+let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
 const POS_KEY = "hytree_node_pos";
 
 function savedPos() {
@@ -328,8 +336,10 @@ function cardHtml(n) {
 }
 
 function renderCanvas(tree) {
+  _canvasTree = tree;
   _flat = layoutTree(tree);
-  let maxX = 600, maxY = 420;
+  let maxX = Math.max(600, $("tree").clientWidth || 0),
+      maxY = Math.max(420, $("tree").clientHeight || 0);
   Object.values(_pos).forEach(p => { maxX = Math.max(maxX, p.x + NODE_W + 80);
                                     maxY = Math.max(maxY, p.y + 190); });
   const inner = $("tree-inner");
@@ -491,6 +501,14 @@ async function submitCreateNode() {
   $("create-node").style.display = "none";
   _editing = false;
   refresh();
+}
+
+function toggleFullscreen() {
+  const sec = $("tree-section");
+  const on = sec.classList.toggle("fullscreen");
+  $("fs-btn").textContent = on ? "退出全屏" : "全屏";
+  document.body.style.overflow = on ? "hidden" : "";
+  renderCanvas(_canvasTree);
 }
 
 function toggleBranch(nid) {
@@ -795,6 +813,10 @@ async function delGoal(gid, btn) {
 }
 
 $("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("tree-section").classList.contains("fullscreen"))
+    toggleFullscreen();
+});
 refresh();
 setInterval(refresh, 8000);
 </script>
