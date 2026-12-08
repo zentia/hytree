@@ -57,11 +57,13 @@
   .branchbtn { font-size: 11px; padding: 0 5px; color: var(--muted); line-height: 1.4; }
   .branchbtn:hover { color: var(--accent); }
 
-  .canvas { position: relative; height: 460px; overflow: auto; border: 1px solid var(--line);
+  .canvas { position: relative; height: 460px; overflow: hidden; cursor: grab;
+            touch-action: none; border: 1px solid var(--line);
             border-radius: 8px; background-color: var(--bg);
             background-image: radial-gradient(var(--line) 1px, transparent 1px);
             background-size: 20px 20px; }
-  .canvas-inner { position: relative; }
+  .canvas-inner { position: relative; transform-origin: 0 0; }
+  .canvas.panning { cursor: grabbing; }
   .canvas-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
   .canvas-links path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .65; }
   .canvas-links path.temp { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .9; }
@@ -184,6 +186,10 @@
       <section id="tree-section">
         <h2>模型树 <span class="count" id="tree-count"></span>
           <span class="spacer"></span>
+          <button onclick="zoomBy(1/1.2)" title="缩小">−</button>
+          <span class="w" id="zoom-label">100%</span>
+          <button onclick="zoomBy(1.2)" title="放大">＋</button>
+          <button onclick="resetView()" title="复位视图">复位</button>
           <button onclick="toggleFullscreen()" id="fs-btn">全屏</button>
           <button class="primary" onclick="openCreateNode()">新建节点</button>
         </h2>
@@ -264,7 +270,8 @@ async function api(path, body) {
 
 const NODE_W = 228, COL = 290, ROW = 150;
 let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
-const POS_KEY = "hytree_node_pos";
+let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null;
+const POS_KEY = "hytree_node_pos", VIEW_KEY = "hytree_canvas_view";
 
 function savedPos() {
   try { return JSON.parse(localStorage.getItem(POS_KEY) || "{}"); }
@@ -272,6 +279,33 @@ function savedPos() {
 }
 function savePos() {
   try { localStorage.setItem(POS_KEY, JSON.stringify(_pos)); } catch (e) {}
+}
+function saveView() {
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({zoom: _zoom, pan: _pan})); } catch (e) {}
+}
+function loadView() {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}");
+    if (v.zoom) _zoom = Math.min(2.5, Math.max(0.4, v.zoom));
+    if (v.pan) _pan = {x: v.pan.x || 0, y: v.pan.y || 0};
+  } catch (e) {}
+}
+function applyView() {
+  const inner = $("tree-inner");
+  if (inner) inner.style.transform = `translate(${_pan.x}px, ${_pan.y}px) scale(${_zoom})`;
+  const label = $("zoom-label");
+  if (label) label.textContent = Math.round(_zoom * 100) + "%";
+}
+function zoomBy(factor, mx, my) {
+  const box = $("tree").getBoundingClientRect();
+  if (mx === undefined) { mx = box.width / 2; my = box.height / 2; }
+  const next = Math.min(2.5, Math.max(0.4, _zoom * factor));
+  _pan.x = mx - (mx - _pan.x) / _zoom * next;
+  _pan.y = my - (my - _pan.y) / _zoom * next;
+  _zoom = next; applyView(); saveView();
+}
+function resetView() {
+  _zoom = 1; _pan = {x: 0, y: 0}; applyView(); saveView();
 }
 
 function layoutTree(tree) {
@@ -338,8 +372,7 @@ function cardHtml(n) {
 function renderCanvas(tree) {
   _canvasTree = tree;
   _flat = layoutTree(tree);
-  let maxX = Math.max(600, $("tree").clientWidth || 0),
-      maxY = Math.max(420, $("tree").clientHeight || 0);
+  let maxX = 600, maxY = 420;
   Object.values(_pos).forEach(p => { maxX = Math.max(maxX, p.x + NODE_W + 80);
                                     maxY = Math.max(maxY, p.y + 190); });
   const inner = $("tree-inner");
@@ -349,12 +382,13 @@ function renderCanvas(tree) {
   svg.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
   $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
   drawLinks();
+  applyView();
 }
 
 function canvasPoint(e) {
   const box = $("tree").getBoundingClientRect();
-  return {x: e.clientX - box.left + $("tree").scrollLeft,
-          y: e.clientY - box.top + $("tree").scrollTop};
+  return {x: (e.clientX - box.left - _pan.x) / _zoom,
+          y: (e.clientY - box.top - _pan.y) / _zoom};
 }
 
 document.addEventListener("pointerdown", e => {
@@ -364,6 +398,11 @@ document.addEventListener("pointerdown", e => {
     e.preventDefault(); e.stopPropagation(); drawLinks(); return;
   }
   const card = e.target.closest(".node-card");
+  if (!card && e.target.closest("#tree")) {
+    _panning = {sx: e.clientX, sy: e.clientY, px: _pan.x, py: _pan.y};
+    $("tree").classList.add("panning");
+    e.preventDefault(); return;
+  }
   if (!card || e.target.closest("button,select,input,.port")) return;
   const id = card.dataset.id;
   _drag = {id, sx: e.clientX, sy: e.clientY, px: _pos[id].x, py: _pos[id].y};
@@ -372,11 +411,16 @@ document.addEventListener("pointerdown", e => {
 });
 
 document.addEventListener("pointermove", e => {
+  if (_panning) {
+    _pan.x = _panning.px + e.clientX - _panning.sx;
+    _pan.y = _panning.py + e.clientY - _panning.sy;
+    applyView(); return;
+  }
   if (_link) { _link.cur = canvasPoint(e); drawLinks(); return; }
   if (!_drag) return;
   const p = _pos[_drag.id];
-  p.x = Math.max(0, _drag.px + e.clientX - _drag.sx);
-  p.y = Math.max(0, _drag.py + e.clientY - _drag.sy);
+  p.x = Math.max(0, _drag.px + (e.clientX - _drag.sx) / _zoom);
+  p.y = Math.max(0, _drag.py + (e.clientY - _drag.sy) / _zoom);
   const card = document.querySelector(`.node-card[data-id="${CSS.escape(_drag.id)}"]`);
   if (card) { card.style.left = p.x + "px"; card.style.top = p.y + "px"; }
   drawLinks();
@@ -396,8 +440,22 @@ document.addEventListener("pointerup", async e => {
     } else drawLinks();
     return;
   }
+  if (_panning) {
+    _panning = null;
+    $("tree").classList.remove("panning");
+    saveView(); return;
+  }
   if (_drag) { _drag = null; savePos(); }
 });
+
+$("tree").addEventListener("wheel", e => {
+  e.preventDefault();
+  const box = $("tree").getBoundingClientRect();
+  zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12,
+         e.clientX - box.left, e.clientY - box.top);
+}, {passive: false});
+
+loadView();
 
 function nodeHtml(n, root) {
   const isParent = n.children && n.children.length;
@@ -638,7 +696,7 @@ async function removeRuleDef(id) {
 }
 
 async function refresh() {
-  if (_executing || _editing || _drag || _link) return;   // 执行/编辑/拖拽期间暂停轮询
+  if (_executing || _editing || _drag || _link || _panning) return;   // 执行/编辑/拖拽期间暂停轮询
   try {
     const [o, r, l, gs, rs] = await Promise.all([
       api("/api/overview"), api("/api/results"), api("/log"),
