@@ -193,6 +193,16 @@ def main():
     elif cmd == "tools":
         print(f"workspace: {tools.workspace()}\n")
         print(tools.describe())
+    elif cmd == "ruledef":
+        import web
+        if len(args) < 4:
+            print("用法：ruledef <id> <权重> <约束文本>")
+        else:
+            r = web.define_rule(args[1], {"weight": float(args[2]), "text": " ".join(args[3:])})
+            print(f"规范 {r['id']} 已写入 SQLite")
+    elif cmd == "ruledel":
+        import web
+        print("已删除" if web.remove_rule(args[1])["ok"] else "规范不存在")
     elif cmd == "rules":
         import web, rules
         if len(args) == 1:

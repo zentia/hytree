@@ -224,6 +224,10 @@ class Handler(BaseHTTPRequestHandler):
             # 避免与决策的 store.save 产生 lost update，也不被决策锁阻塞。
             n = enqueue(intent)
             self._send({"ok": True, "intent": intent, "queued": n})
+        elif self.path == "/api/rules/define":
+            self._send(web.define_rule(body.get("id", ""), body.get("rule", body)))
+        elif self.path == "/api/rules/remove":
+            self._send(web.remove_rule(body.get("id", "")))
         elif self.path == "/api/rules/set":
             self._send(web.set_rules(body.get("node", ""), body.get("rules", [])))
         elif self.path == "/api/exec":

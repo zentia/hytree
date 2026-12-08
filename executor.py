@@ -30,8 +30,7 @@ def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
     """
     text, allowed, plugins = rules.resolve(node)
     return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
-                       rules_text=text, allowed=allowed, plugins=plugins,
-                       rule_ids=[x["id"] for x in rules.effective(node)])
+                       rules_text=text, allowed=allowed, plugins=plugins)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:

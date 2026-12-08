@@ -101,11 +101,27 @@ def all_goals(tree=None) -> list[dict]:
 
 
 def catalog() -> dict:
-    return {"rules": [{"id": k, "weight": v["weight"], "text": v["text"],
-                       "tools": v.get("tools", []), "hint": v.get("hint", ""),
-                       "plugin": v.get("plugin", "")}
-                      for k, v in rules.RULES.items()],
+    return {"rules": [dict(v, id=k) for k, v in rules.catalog().items()],
+            "known_tools": rules.ALL_TOOLS,
             "nodes": {nid: n.rules for nid, n in store.load().nodes.items()}}
+
+
+def define_rule(rule_id: str, fields: dict) -> dict:
+    """人工定义/修改规范条目本身，落 SQLite。工具名只认已有实现。"""
+    if not rule_id:
+        return {"ok": False, "error": "missing id"}
+    rules.catalog()   # 先确保内置种子已回填，避免自定义条目抢先让表非空
+    ok_tools, bad_tools = rules.filter_tools(fields.get("tools", []))
+    body = {"weight": fields.get("weight", 0.5), "text": fields.get("text", ""),
+            "hint": fields.get("hint", ""), "tools": ok_tools,
+            "plugin": fields.get("plugin", "")}
+    store.upsert_rule(rule_id, body)
+    return {"ok": True, "id": rule_id, "rule": body, "invalid_tools": bad_tools}
+
+
+def remove_rule(rule_id: str) -> dict:
+    rules.catalog()
+    return {"ok": store.delete_rule(rule_id), "id": rule_id}
 
 
 def set_rules(nid: str, ids) -> dict:

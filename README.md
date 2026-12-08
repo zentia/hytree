@@ -68,7 +68,8 @@ python -u agent.py reset                      # 清空
 # 常驻服务接口：GET / (控制台) /status /tree /log /runs /budget
 #                     /api/overview /api/results /api/goals /api/rules
 #              POST /add {"intent":"..."} /api/verdict /api/delete /api/exec
-#                     /api/rules/set /step /pause /resume /shutdown
+#                     /api/rules/set /api/rules/define /api/rules/remove
+#                     /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
 #      HYTREE_MAX_STEPS=6（单个目标的工具轮数上限）
@@ -117,9 +118,9 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | 权重 | `weight` | 注入优先级，也参与父子继承时的强度 |
 | 约束 | `text` | 注入子模型 system 的约束文本 |
 | 技能 | `hint` | 可选的操作提示 |
-| 连接器 / 插件 | `tools` / `plugin` | 该规范开启的工具通道 / 承载层后处理钩子 |
+| 连接器 / 插件 | `tools` / `plugin` | 已有工具名的引用 / workspace 内脚本钩子 |
 
-目录在 `rules.py`（`evidence_only` / `no_destructive` / `concise` / `cite_paths` / `inherit_parent` / `connect_*` / `skill_*` / `plugin_landing_doc`）。规范写法见 **`doc/规范编写落地.md`**。
+**规范目录以 SQLite `rule_catalog` 表为唯一真值源**：`rules.catalog()` 读库，空表时用 `rules.SEED_RULES` 回填一次；之后人工增删改直接落库，`rules.py` 不再持有运行时目录。条目字段就是上面五个面向。人工定义/修改：`POST /api/rules/define {"id":...,"weight":...,"text":...,"hint":...,"tools":[...],"plugin":...}`、REPL `rd <id> <权重> <约束文本>` / `rdel <id>`、CLI `agent.py ruledef` / `ruledel`。
 
 **每个节点（含父节点）都有自己的规范**：`Node.rules` 存 `data["_rules"]`，不新增表列。**子节点的规范要考虑父节点的规范**，由两层保证：
 
@@ -132,7 +133,7 @@ Web 树节点显示「规范 …」与「继承 …」两种标签，后者是�
 
 **父节点优化子规范**：动作集 `tune_rules`（`core.Tree.tune_rules`）让父模型在运转中依据目标本质、父链规范、当前规范与最近执行结果，优化【直接子节点】的规范；只在重心变化、执行失败或出现新证据时使用，不修改自身或其它层级，也不绕过 `effective()` 的父链合并。
 
-**插件面向**：`plugin` 字段声明承载层后处理，由 `runtime.emit` 在所有返回点统一执行，不依赖模型自觉。`plugin_landing_doc` 的 `write_doc` 会把结论落到 `HYTREE_DOCS`（默认 `doc/landing/`），路径由承载层生成并净化，回写到结论与工具轨迹 `[插件]` 行。
+**工具引用与插件**：`tools` 只引用 `tools.REGISTRY` 里**已有的工具名**（`rules.filter_tools` 会丢弃无效引用）；需要新能力时把实现放到 `workspace/`，用已有的 `run_command` 调用，不往注册表加硬编码项。`plugin` 声明承载层后处理，实现放 `workspace/plugins/<name>.py`，由 `runtime.emit` 在所有返回点统一执行，不存在则忽略。
 
 **人工修改规范**：Web 每个节点行的「改规范」按钮（内联输入、逗号分隔 id，编辑期间暂停轮询）、REPL `rl` 列目录 / `sr <节点> <id,...>` 修改、CLI `agent.py rules`，以及 `GET /api/rules`（目录与各节点规范）、`POST /api/rules/set {"node":...,"rules":[...]}`。非法 id 由 `rules.normalize` 丢弃。
 
@@ -268,9 +269,7 @@ LLM 无状态，每步仍需完整上下文，所以这里是"紧凑全量视图
 | `service.py` | 常驻 HTTP 服务 + 调度线程 + 结构化指标 |
 | `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |
 | `tools.py` | 受限工具注册表 + 子 agent 委托 |
-| `rules.py` | 节点规范目录（权重/约束/技能/连接器/插件）+ 父子继承合并 + 文档落地插件 |
-| `doc/规范编写落地.md` | 规范编写指南与「输出落地文档」规范模板 |
-| `doc/landing/` | 插件生成的可查阅结论文档 |
+| `rules.py` | 规范种子 + 目录读取（SQLite）+ 父子继承合并 + 工具引用校验 |
 | `verify_p0.py` | P0 三项验收脚本 |
 | `main.py` | 早期固定流程演示（参考用） |
 

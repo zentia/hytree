@@ -14,14 +14,11 @@ hytree 规范目录 —— 唯一的节点能力抽象。
 
 from __future__ import annotations
 
-import os
-import re
-from datetime import datetime
-from pathlib import Path
+import store
+import tools
 
-DOCS_DIR = Path(os.environ.get("HYTREE_DOCS") or (Path(__file__).parent / "doc" / "landing"))
-
-RULES = {
+# 内置种子：仅在 rule_catalog 为空时写入一次；之后以 SQLite 为唯一真值源。
+SEED_RULES = {
     # --- 纯约束型 ---
     "evidence_only": {
         "weight": 0.9,
@@ -83,39 +80,60 @@ RULES = {
         "hint": "只读 GET 取证，不要编造未取到的内容。",
         "tools": ["http_get", "read_file"],
     },
-    # --- 插件型（规范声明承载层后处理） ---
-    "plugin_landing_doc": {
-        "weight": 0.65,
-        "text": "最终结论必须落成一份可查阅的 Markdown 文档，并在结论中给出文件路径。",
-        "hint": "结论按「目标 / 环境事实 / 结论等级 / 证据 / 待验证项」组织；具体落盘由承载层插件完成。",
-        "tools": ["write_file"],
-        "plugin": "write_doc",
-    },
 }
 
-ALL_TOOLS = sorted({t for r in RULES.values() for t in r.get("tools", [])})
+ALL_TOOLS = sorted(tools.REGISTRY)   # 工具只引用已有实现的名字
+
+
+def catalog() -> dict:
+    """规范目录以 SQLite 为唯一真值源；空表时用内置种子回填一次。"""
+    data = store.load_rule_catalog()
+    if data:
+        return data
+    for k, v in SEED_RULES.items():
+        store.upsert_rule(k, v)
+    return store.load_rule_catalog()
 
 
 def describe() -> str:
     """给父模型看的规范目录（短，避免 assign 的 prompt 膨胀）。"""
+    cat = catalog()
     return "可选规范（按权重）：" + ", ".join(
-        f"{k}(w={v['weight']})" for k, v in sorted(RULES.items(),
+        f"{k}(w={v['weight']})" for k, v in sorted(cat.items(),
                                                    key=lambda x: -x[1]["weight"]))
 
 
 def normalize(raw) -> list[str]:
     """把父模型输出收敛成合法的规范 id 列表。"""
+    cat = catalog()
     if isinstance(raw, str):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
         return []
     out = []
     for x in raw:
-        if isinstance(x, str) and x in RULES and x not in out:
+        if isinstance(x, str) and x in cat and x not in out:
             out.append(x)
-        elif isinstance(x, dict) and x.get("id") in RULES and x["id"] not in out:
+        elif isinstance(x, dict) and x.get("id") in cat and x["id"] not in out:
             out.append(x["id"])
     return out
+
+
+def filter_tools(raw) -> tuple[list[str], list[str]]:
+    """工具名只认 tools.REGISTRY 里已有的实现；其余视为无效引用。
+
+    需要新能力时把实现放进 workspace，用已有的 run_command 调用，
+    不往工具注册表里加硬编码项。
+    """
+    if isinstance(raw, str):
+        raw = [raw]
+    ok, bad = [], []
+    for x in (raw or []):
+        if x in tools.REGISTRY and x not in ok:
+            ok.append(x)
+        elif x not in tools.REGISTRY:
+            bad.append(x)
+    return ok, bad
 
 
 def effective(node, inherited: list[str] | None = None) -> list[dict]:
@@ -124,6 +142,7 @@ def effective(node, inherited: list[str] | None = None) -> list[dict]:
     这样"子节点的规范要考虑父节点的规范"由承载层保证。
     inherited 可由调用方显式给出（例如树对象尚未建立 parent 指针时）。
     """
+    cat = catalog()
     chain = []
     if inherited is not None:
         chain.extend(normalize(inherited))
@@ -136,7 +155,7 @@ def effective(node, inherited: list[str] | None = None) -> list[dict]:
             chain.extend(normalize(a.rules))
     chain.extend(normalize(getattr(node, "rules", [])))
     ids = list(dict.fromkeys(chain))
-    return [dict(RULES[x], id=x) for x in sorted(ids, key=lambda x: -RULES[x]["weight"])]
+    return [dict(cat[x], id=x) for x in sorted(ids, key=lambda x: -cat[x]["weight"])]
 
 
 def resolve(node, inherited: list[str] | None = None) -> tuple[str, list[str], list[str]]:
@@ -147,24 +166,25 @@ def resolve(node, inherited: list[str] | None = None) -> tuple[str, list[str], l
         lines.append(f"- [w={it['weight']}] {it['text']}")
         if it.get("hint"):
             lines.append(f"  操作提示：{it['hint']}")
-    tools = sorted({t for it in items for t in it.get("tools", [])})
+    allowed, _ = filter_tools({t for it in items for t in it.get("tools", [])})
     plugins = [it["plugin"] for it in items if it.get("plugin")]
-    return "\n".join(lines), (tools or ALL_TOOLS), plugins
+    return "\n".join(lines), (allowed or ALL_TOOLS), plugins
 
 
-def write_landing_doc(content: str, goal: str, model: str = "",
-                      rule_ids: list[str] | None = None) -> str:
-    """插件 write_doc：把结论落到 HYTREE_DOCS（默认 doc/landing/）。
+def run_plugin(name: str, content: str, goal: str = "") -> str:
+    """插件实现放 workspace/plugins/<name>.py；不存在则忽略。
 
-    路径由承载层生成、文件名净化，不经过模型的受限工具通道。
+    规范只引用名字，具体实现由 workspace 内的脚本提供，
+    与"工具只引用已有实现、新实现放 workspace"是同一套约定。
     """
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    safe = re.sub(r"[^\w\u4e00-\u9fff-]", "_", goal[:40]).strip("_") or "结论"
-    path = DOCS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{safe}.md"
-    head = (f"# {goal}\n\n"
-            f"- 时间：{datetime.now().isoformat(timespec='seconds')}\n"
-            f"- 执行规格：{model or '未指派'}\n"
-            f"- 有效规范：{', '.join(rule_ids or []) or '（无）'}\n"
-            f"- 结论等级：待验收（由发起方判定）\n\n---\n\n")
-    path.write_text(head + content, encoding="utf-8")
-    return str(path)
+    import subprocess
+    import sys
+    path = tools.workspace() / "plugins" / f"{name}.py"
+    if not path.is_file():
+        return ""
+    try:
+        proc = subprocess.run([sys.executable, str(path)], input=content,
+                              capture_output=True, text=True, timeout=30)
+        return (proc.stdout or "").strip()
+    except Exception as e:
+        return f"[插件 {name} 失败] {e}"

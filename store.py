@@ -73,6 +73,15 @@ def _ensure_schema(conn: sqlite3.Connection):
             ts     TEXT NOT NULL,
             PRIMARY KEY (run_id, tick)
         );
+        CREATE TABLE IF NOT EXISTS rule_catalog (
+            id     TEXT PRIMARY KEY,
+            weight REAL NOT NULL,
+            text   TEXT NOT NULL,
+            hint   TEXT NOT NULL DEFAULT '',
+            tools  TEXT NOT NULL DEFAULT '[]',
+            plugin TEXT NOT NULL DEFAULT '',
+            ts     TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS rule_changes (
             nid   TEXT PRIMARY KEY,
             rules TEXT NOT NULL,
@@ -367,6 +376,42 @@ def clear_deletions(gids: list[str]):
     try:
         with conn:
             conn.executemany("DELETE FROM deleted_goals WHERE gid=?", [(g,) for g in gids])
+    finally:
+        conn.close()
+
+
+def load_rule_catalog() -> dict:
+    """规范目录以 SQLite 为唯一真值源。"""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, weight, text, hint, tools, plugin FROM rule_catalog").fetchall()
+        return {i: {"weight": w, "text": t, "hint": h,
+                    "tools": json.loads(tools), "plugin": p}
+                for i, w, t, h, tools, p in rows}
+    finally:
+        conn.close()
+
+
+def upsert_rule(rule_id: str, fields: dict) -> bool:
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO rule_catalog VALUES (?,?,?,?,?,?,?)",
+                (rule_id, float(fields.get("weight", 0.5)), fields.get("text", ""),
+                 fields.get("hint", ""), json.dumps(fields.get("tools", []), ensure_ascii=False),
+                 fields.get("plugin", ""), datetime.now().isoformat()))
+        return True
+    finally:
+        conn.close()
+
+
+def delete_rule(rule_id: str) -> bool:
+    conn = _connect()
+    try:
+        with conn:
+            cur = conn.execute("DELETE FROM rule_catalog WHERE id=?", (rule_id,))
+        return cur.rowcount > 0
     finally:
         conn.close()
 

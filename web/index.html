@@ -253,13 +253,16 @@ async function verdict(gid, action, btn) {
 let _executing = false;
 let _editing = false;
 let _catalog = [];
+let _knownTools = [];
 
 async function toggleRuleEdit(nid, btn) {
   const box = btn.closest(".tree-node");
   const old = box.querySelector(".ruleedit");
   if (old) { old.remove(); _editing = false; return; }
   if (!_catalog.length) {
-    try { _catalog = (await api("/api/rules")).rules || []; } catch (e) { /* 目录不可用仍可手填 */ }
+    try { const d = await api("/api/rules");
+           _catalog = d.rules || []; _knownTools = d.known_tools || [];
+    } catch (e) { /* 目录不可用仍可手填 */ }
   }
   _editing = true;
   const cur = (btn.closest(".tree-node").querySelector(".caps") || {}).textContent || "";
@@ -270,7 +273,8 @@ async function toggleRuleEdit(nid, btn) {
       <input type="text" value="${esc(ids.join(", "))}" placeholder="规范 id，逗号分隔" />
       <button class="primary" onclick="saveRules('${esc(nid)}',this)">保存</button>
       <button onclick="cancelRuleEdit(this)">取消</button>
-    </div><div class="hint">可选：${esc(_catalog.map(r => r.id + "(w=" + r.weight + ")").join(" ")) || "（目录未取到，可手填 id）"}</div>`;
+    </div><div class="hint">可选规范：${esc(_catalog.map(r => r.id + "(w=" + r.weight + ")").join(" ")) || "（目录未取到，可手填 id）"}
+      <br>已有工具引用：${esc(_knownTools.join(" ")) || "（未取到）"}；新实现放 workspace，用 run_command 调用</div>`;
   box.insertBefore(div, box.children[1] || null);
 }
 

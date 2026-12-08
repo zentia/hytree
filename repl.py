@@ -25,6 +25,8 @@ HELP = """命令：
   g              列出全部目标      d <序号>  删除目标
   e <序号>       立即执行该目标     e all    执行全部待办
   rl             列出规范目录        sr <节点> <id,...>  修改节点规范
+  rd <id> <权重> <约束文本>         定义/修改规范（可选 |技能|工具,工具|插件）
+  rdel <id>      删除规范
   t              树结构          l        最近日志
   h              帮助            q        退出并停止服务
 """
@@ -183,6 +185,24 @@ def cmd_rules(arg: str):
     print(f"{nid} 规范已设为 {r['rules']}" if r["ok"] else f"节点 {nid} 不存在")
 
 
+def cmd_define_rule(arg: str):
+    import web
+    parts = arg.split(None, 2)
+    if len(parts) < 3:
+        print("用法：rd <id> <权重> <约束文本>[|技能提示|工具,工具|插件]")
+        return
+    rid, weight, rest = parts
+    seg = rest.split("|")
+    fields = {"weight": float(weight) if weight.replace(".", "", 1).isdigit() else 0.5,
+              "text": seg[0].strip(),
+              "hint": seg[1].strip() if len(seg) > 1 else "",
+              "tools": [x.strip() for x in seg[2].split(",") if x.strip()] if len(seg) > 2 else [],
+              "plugin": seg[3].strip() if len(seg) > 3 else ""}
+    r = web.define_rule(rid, fields)
+    print(f"规范 {rid} 已写入 SQLite: {r['rule']}" if r["ok"] else "定义失败",
+          f"（无效工具名 {r['invalid_tools']} 已丢弃）" if r.get("invalid_tools") else "")
+
+
 def cmd_log():
     rows = store.recent_service_log(10)
     for r in rows:
@@ -235,6 +255,11 @@ def main():
             cmd_delete(arg, goal_order)
         elif cmd in ("e", "exec"):
             cmd_exec(arg, goal_order)
+        elif cmd in ("rd", "ruledef"):
+            cmd_define_rule(arg)
+        elif cmd in ("rdel", "ruledel"):
+            import web
+            print(f"已删除规范 {arg}" if web.remove_rule(arg)["ok"] else f"规范 {arg} 不存在")
         elif cmd in ("rl", "rules"):
             cmd_rules(arg)
         elif cmd in ("sr", "setrules"):

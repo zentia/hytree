@@ -58,8 +58,8 @@ def _parse(raw: str) -> dict | None:
 def run(goal: str, model: str, scope: list[str] | None = None,
         max_steps: int = MAX_STEPS, verbose: bool = False,
         clearer: str = "", rules_text: str = "",
-        allowed: list[str] | None = None, plugins: list[str] | None = None,
-        rule_ids: list[str] | None = None) -> tuple[str, list[str], bool]:
+        allowed: list[str] | None = None,
+        plugins: list[str] | None = None) -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
@@ -79,11 +79,12 @@ def run(goal: str, model: str, scope: list[str] | None = None,
     trace: list[str] = []
 
     def emit(content, ok):
-        # 规范声明的插件在承载层执行，不依赖模型自觉
-        if "write_doc" in (plugins or []) and content:
-            path = rules.write_landing_doc(content, goal, model, rule_ids)
-            trace.append(f"[插件] 落地文档 → {path}")
-            content += f"\n\n落地文档：{path}"
+        # 规范声明的插件在承载层执行（实现放 workspace），不依赖模型自觉
+        for name in (plugins or []):
+            out = rules.run_plugin(name, content, goal)
+            if out:
+                trace.append(f"[插件] {name} → {out[:160]}")
+                content += f"\n\n[{name}]\n{out}"
         return content, trace, ok
 
     history = [f"目标：{goal}"]
