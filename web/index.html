@@ -75,6 +75,11 @@
   .link-bar .feed { margin-top: 6px; flex-wrap: wrap; align-items: center; }
   .link-bar select { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
                      border-radius: 6px; padding: 4px; }
+  .canvas-menu { position: fixed; z-index: 1100; min-width: 210px; padding: 6px;
+                 background: var(--panel2); border: 1px solid var(--accent);
+                 border-radius: 8px; box-shadow: 0 6px 20px #0008; }
+  .canvas-menu button { display: block; width: 100%; text-align: left;
+                        font-size: 12px; padding: 6px 8px; }
   .node-card { position: absolute; width: 228px; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
     box-shadow: 0 2px 10px #0005; cursor: grab; user-select: none; }
@@ -199,24 +204,16 @@
           <button onclick="zoomBy(1.2)" title="放大">＋</button>
           <button onclick="resetView()" title="复位视图">复位</button>
           <button onclick="toggleFullscreen()" id="fs-btn">全屏</button>
-          <button class="primary" onclick="openCreateNode()">新建节点</button>
         </h2>
-        <div class="rule-form" id="create-node" style="display:none">
-          <input type="text" id="cn-id" placeholder="节点 id（留空自动生成）" />
-          <select id="cn-parent" class="rsel" size="3"></select>
-          <div class="feed">
-            <button class="primary" onclick="submitCreateNode()">创建</button>
-            <button onclick="$('create-node').style.display='none';_editing=false">取消</button>
-          </div>
-        </div>
         <div class="canvas" id="tree">
           <div class="canvas-inner" id="tree-inner">
             <svg class="canvas-links" id="tree-links"></svg>
             <div id="tree-cards"></div>
           </div>
         </div>
+        <div class="canvas-menu" id="canvas-menu" style="display:none"></div>
         <div id="link-bar"></div>
-        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开。</div>
+        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；空白处右键创建节点，在节点上右键创建其子节点。</div>
       </section>
       <section>
         <h2>全部目标 <span class="count" id="goals-count"></span>
@@ -407,6 +404,7 @@ function canvasPoint(e) {
 }
 
 document.addEventListener("pointerdown", e => {
+  if (!e.target.closest("#canvas-menu")) closeCanvasMenu();
   const hit = e.target.closest("path.hit");
   if (hit) {
     selectLink(hit.dataset.parent, hit.dataset.child);
@@ -473,6 +471,7 @@ document.addEventListener("pointerup", async e => {
   if (_drag) { _drag = null; savePos(); }
 });
 
+$("tree").addEventListener("contextmenu", canvasContextMenu);
 $("tree").addEventListener("wheel", e => {
   e.preventDefault();
   const box = $("tree").getBoundingClientRect();
@@ -567,86 +566,33 @@ async function submitTreeEdit(nid, op) {
   refresh();
 }
 
-function openCreateNode() {
-  _editing = true;
-  $("create-node").style.display = "flex";
-  $("cn-id").value = "";
-  $("cn-parent").innerHTML = `<option value="">（作为根节点）</option>` +
-    _nodeIds.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+function closeCanvasMenu() {
+  $("canvas-menu").style.display = "none";
 }
 
-async function submitCreateNode() {
-  const body = {op: "create", node: $("cn-id").value.trim(),
-                parent: $("cn-parent").value};
-  const r = await api("/api/tree/edit", body);
+function canvasContextMenu(e) {
+  if (!e.target.closest("#tree")) return;
+  e.preventDefault();
+  const w = canvasPoint(e);
+  const card = e.target.closest(".node-card");
+  const menu = $("canvas-menu");
+  menu.innerHTML = card
+    ? `<button onclick="ctxCreate('${esc(card.dataset.id)}', ${w.x}, ${w.y})">创建「${esc(card.dataset.id)}」的子节点</button>`
+    : `<button onclick="ctxCreate('', ${w.x}, ${w.y})">新建节点（根节点）</button>`;
+  menu.style.left = e.clientX + "px";
+  menu.style.top = e.clientY + "px";
+  menu.style.display = "block";
+}
+
+async function ctxCreate(parent, x, y) {
+  closeCanvasMenu();
+  const r = await api("/api/tree/edit", {op: "create", node: "", parent: parent || ""});
+  if (r.ok && r.op && r.op.node) {
+    _pos[r.op.node] = {x: Math.round(x), y: Math.round(y)};
+    savePos();
+  }
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
-  $("create-node").style.display = "none";
-  _editing = false;
-  refresh();
-}
-
-function renderLinkBar() {
-  const bar = $("link-bar");
-  if (!_selectedLink) { bar.innerHTML = ""; bar.className = ""; return; }
-  const {parent, child} = _selectedLink;
-  const ancestors = (id) => {
-    const out = new Set([id]);
-    let cur = id;
-    while (true) {
-      const n = _flat.find(x => x.id === cur);
-      if (!n || !n.parent || out.has(n.parent)) break;
-      out.add(n.parent); cur = n.parent;
-    }
-    return out;
-  };
-  const descendants = (id) => new Set(_flat.filter(x => ancestors(x.id).has(id)).map(x => x.id));
-  const badParent = descendants(child);   // 不能把子节点的后代设为父
-  const badChild = ancestors(parent);     // 不能把父节点的祖先设为子
-  const opts = (sel, bad) => _nodeIds.filter(x => !bad.has(x)).map(x =>
-    `<option value="${esc(x)}" ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
-  bar.className = "link-bar";
-  bar.innerHTML = `<b>连线</b> 父 <b>${esc(parent)}</b> → 子 <b>${esc(child)}</b>
-    <div class="feed">
-      <span>父节点</span><select id="lb-parent">${opts(parent, badParent)}</select>
-      <span>子节点</span><select id="lb-child">${opts(child, badChild)}</select>
-      <button class="primary" onclick="applyLinkEdit()">应用</button>
-      <button class="del" onclick="breakLink()">断开</button>
-      <button onclick="_selectedLink=null;renderCanvas(_canvasTree)">取消</button>
-    </div>`;
-}
-
-function selectLink(parent, child) {
-  _selectedLink = {parent, child};
-  drawLinks(); renderLinkBar();
-}
-
-async function applyLinkEdit() {
-  if (!_selectedLink) return;
-  const np = $("lb-parent").value, nc = $("lb-child").value;
-  const {parent, child} = _selectedLink;
-  if (np === nc) { $("exec-hint").className = "hint err";
-                   $("exec-hint").textContent = "父节点与子节点不能相同"; return; }
-  if (nc !== child) {
-    await api("/api/tree/edit", {op: "detach", node: child});
-    await api("/api/tree/edit", {op: "move", node: nc, parent});
-  }
-  if (np !== parent) {
-    const target = nc !== child ? nc : child;
-    await api("/api/tree/edit", {op: "move", node: target, parent: np});
-  }
-  _selectedLink = null;
-  $("exec-hint").className = "hint done";
-  $("exec-hint").textContent = "连线两端已更新";
-  refresh();
-}
-
-async function breakLink() {
-  if (!_selectedLink) return;
-  await api("/api/tree/edit", {op: "detach", node: _selectedLink.child});
-  _selectedLink = null;
-  $("exec-hint").className = "hint done";
-  $("exec-hint").textContent = "连线已断开（子节点变为游离根）";
   refresh();
 }
 
