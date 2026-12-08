@@ -47,6 +47,7 @@ _paused = threading.Event()
 _busy = threading.Event()
 _exec_waiting = threading.Event()   # 有手动执行请求在等决策锁：调度线程本轮让路
 _steps = {"n": 0, "skipped": 0}
+_decide_failures = {"n": 0}
 _last = {"state": None, "action": None}
 _last_supervise = {"ts": 0.0}   # 上次监管扫描的时间戳
 IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
@@ -122,6 +123,7 @@ def _step():
             r = decide_step(tree, verbose=True)
             _last["action"] = r["action"]
             _steps["n"] += 1
+            _decide_failures["n"] = 0
             return r
         finally:
             _busy.clear()
@@ -179,9 +181,28 @@ def _scheduler():
                             continue
                     _step()
             except Exception as e:
+                _decide_failures["n"] += 1
                 store.log_service(datetime.now().isoformat(), None, None,
                                   "error", str(e), 0.0)
                 print(f"[scheduler error] {e}", flush=True)
+                # 决策/监管模型 API 连续失败时，承载层直接执行 pending 目标，
+                # 不让"模型调不通"成为执行体的单点阻塞。
+                if _decide_failures["n"] >= 3:
+                    _decide_failures["n"] = 0
+                    try:
+                        import web
+                        tree = store.load()
+                        nid = next((n.node_id for n in tree.nodes.values()
+                                    if not n.children and any(
+                                        g.status == "pending" for k, g in n.goals.items()
+                                        if not k.startswith("_"))), None)
+                        if nid:
+                            r = web.execute(nid)
+                            print(f"[direct exec] {nid} → {r.get('count', 0)} 个目标",
+                                  flush=True)
+                    except Exception as ee:
+                        store.log_service(datetime.now().isoformat(), None, None,
+                                          "error", f"承载层直达执行失败：{ee}", 0.0)
         _wait_tick()
 
 
