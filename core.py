@@ -22,6 +22,7 @@ import json
 from typing import Optional
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
+import capabilities
 from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
 
 
@@ -267,9 +268,12 @@ class Tree:
                 "你是模型树中的父模型。你拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
                 f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
                 f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
-                "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断。\n"
+                "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断，"
+                "并为每个子模型选择完成该目标所需的 MCP 通道、技能与规范。\n"
+                f"{capabilities.describe()}\n"
                 "只输出 JSON，格式："
-                '{"assignments":{"子模型名":"模型规格"}}'
+                '{"assignments":{"子模型名":{"model":"模型规格",'
+                '"mcp":["通道"],"skills":["技能"],"rules":["规范"]}}}'
             )
             raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
             try:
@@ -280,12 +284,16 @@ class Tree:
         return self._apply_assignments(parent, assignments)
 
     def _apply_assignments(self, parent: Node, assignments: dict) -> dict[str, str]:
+        """应用父模型指派；兼容旧缓存里的纯字符串规格。"""
         result = {}
         for c in parent.children:
-            spec = assignments.get(c.node_id)
+            caps = capabilities.normalize(assignments.get(c.node_id))
+            spec = caps["model"]
             if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
+            caps["model"] = spec
             c.model = spec
+            c.capabilities = caps
             result[c.node_id] = spec
         return result
 
@@ -308,8 +316,11 @@ class Tree:
                 "你是模型树中的父模型群，拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
                 f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
                 f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
-                "依据每个子模型承接目标的本质判断。只输出 JSON："
-                '{"assignments":{"子模型名":"模型规格"}}'
+                "依据每个子模型承接目标的本质判断，并选择所需的 MCP 通道、技能与规范。\n"
+                f"{capabilities.describe()}\n"
+                "只输出 JSON："
+                '{"assignments":{"子模型名":{"model":"模型规格",'
+                '"mcp":["通道"],"skills":["技能"],"rules":["规范"]}}}'
             )
             raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
             try:

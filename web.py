@@ -16,6 +16,7 @@ def tree_payload(tree) -> list[dict]:
         return {
             "id": node.node_id, "layer": node.layer, "depth": depth,
             "model": node.model,
+            "caps": node.capabilities,
             "category": abs_.category if abs_ else "",
             "goals": [{"gid": gid, "intent": g.intent, "status": g.status,
                        "clearer": bool(g.clearer)}

@@ -27,7 +27,8 @@ def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
     """
-    return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer)
+    return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
+                       capabilities=node.capabilities)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:

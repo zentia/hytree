@@ -15,6 +15,7 @@ import json
 import os
 from hunyuan import child_client
 import tools
+import capabilities as caps
 
 MAX_STEPS = int(os.environ.get("HYTREE_MAX_STEPS", "6"))
 
@@ -56,16 +57,24 @@ def _parse(raw: str) -> dict | None:
 
 def run(goal: str, model: str, scope: list[str] | None = None,
         max_steps: int = MAX_STEPS, verbose: bool = False,
-        clearer: str = "") -> tuple[str, list[str], bool]:
+        clearer: str = "", capabilities: dict | None = None) -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
     """
     client = child_client(model)
-    system = SYSTEM_TEMPLATE.format(tools=tools.describe(),
+    allowed, skill_hints, rules_text = caps.resolve(capabilities)
+    def describe_allowed() -> str:
+        return "\n".join(f"- {n}: {tools.REGISTRY[n]['desc']}（参数 {tools.REGISTRY[n]['args']}）"
+                         for n in allowed if n in tools.REGISTRY)
+    system = SYSTEM_TEMPLATE.format(tools=describe_allowed(),
                                    workspace=str(tools.workspace()),
                                    max_steps=max_steps,
                                    cmd_timeout=tools.COMMAND_TIMEOUT)
+    if skill_hints:
+        system += "\n\n【本次技能提示】\n" + skill_hints
+    if rules_text:
+        system += "\n\n【本次规范】\n" + rules_text
     history = [f"目标：{goal}"]
     if scope:
         history.append(f"边界：{scope}")
@@ -89,7 +98,11 @@ def run(goal: str, model: str, scope: list[str] | None = None,
             return action.get("content", ""), trace, True
         name = action.get("tool", "")
         args = action.get("args") or {}
-        result = tools.execute(name, args, {"model": model})
+        if name not in allowed:
+            # 能力约束落在承载层：提示之外也不允许调用未获指派的通道
+            result = f"错误：工具 {name} 未被父模型指派的 MCP 通道允许"
+        else:
+            result = tools.execute(name, args, {"model": model})
         line = f"step {step}: {name}({args}) → {result[:160]}"
         trace.append(line)
         if verbose:

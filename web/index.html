@@ -53,6 +53,8 @@
   .role { font-size: 11px; color: var(--muted); }
   .spec { font-size: 11px; color: var(--accent); }
   .cat { font-size: 11px; color: var(--warn); }
+  .caps { font-size: 11px; color: var(--muted); background: var(--chip);
+          padding: 0 6px; border-radius: 4px; }
   .goal { font-size: 12px; color: var(--muted); margin-left: 20px; }
   .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
   .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
@@ -154,6 +156,9 @@ function nodeHtml(n, root) {
   h += `<span class="role">${isParent ? "父" : "子"}</span>`;
   if (!isParent && n.model) h += `<span class="spec">${esc(n.model)}</span>`;
   if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
+  const caps = n.caps || {};
+  const parts = [].concat(caps.mcp || [], caps.skills || [], caps.rules || []);
+  if (parts.length) h += `<span class="caps">${esc(parts.join(" · "))}</span>`;
   h += `</div>`;
   (n.goals || []).forEach(g => {
     h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;

@@ -107,6 +107,20 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `http_get` | 只读 HTTP GET |
 | `delegate` | 派发子需求给独立子 agent（可指定规格，默认沿用当前指派） |
 
+### 父模型指派的能力集（MCP / 技能 / 规范）
+
+父模型的决定权不止"选哪个模型规格"，还包括**为子模型选择完成该目标所需的能力集**，仍在 `assign` 的**同一次 API 调用**里完成，不增加调用次数：
+
+| 类别 | 对应 | 目录 |
+|------|------|------|
+| MCP 工具通道 | 一组可调用的工具 | `local_fs` / `shell` / `web` / `agent`（`capabilities.MCP`） |
+| 技能 | 工具组合 + 操作提示 | `code_search` / `vcs_trace` / `web_research` / `sub_agent` / `file_output`（`SKILLS`） |
+| 规范 | 注入 system 的约束 | `evidence_only` / `no_destructive` / `concise` / `cite_paths`（`RULES`） |
+
+链路：`core.decide_models_batch` 输出 `{"assignments":{"N1":{"model":...,"mcp":[...],"skills":[...],"rules":[...]}}}` → `_apply_assignments` 写 `node.model` 与 `node.capabilities`（存 `data["_caps"]`，**不新增表列**）→ `executor.execute_goal` 传入 `runtime.run` → `capabilities.resolve` 得到允许工具、技能提示、规范文本。
+
+约束落在**承载层**而非仅提示：`SYSTEM_TEMPLATE` 只列被允许的工具，技能提示与规范追加到 system，`tools.execute` 之前还会校验工具名是否在允许集合内，越权调用直接返回错误。父未指定能力时放开全部工具（保持"发挥最大能力"）；`normalize` 兼容旧缓存里的纯字符串规格。Web 树的节点行会显示已指派的能力标签。
+
 安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
 `python main.py` 是最早的固定流程演示，保留作参考；实际使用走 `agent.py`。
