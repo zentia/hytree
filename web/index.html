@@ -305,29 +305,30 @@
         <section data-sec="config">
           <div class="sec-head" onclick="toggleSection('config')"><span class="caret" id="caret-config">▾</span>运行配置</div>
           <div class="sec-body">
-            <div class="hint">工作目录（HYTREE_WORKSPACE）：执行模型读写文件与运行命令的根目录，改动即时生效、无需重启。</div>
+            <div class="hint">工作目录（HYTREE_WORKSPACE）：执行模型读写文件与运行命令的根目录，改动即时生效、无需重启。留空不会清空配置。</div>
             <div class="feed">
               <input type="text" id="cfg-workspace" placeholder="留空恢复默认 workspace" />
-              <button class="primary" onclick="saveConfig()">应用</button>
+              <button class="primary" onclick="saveWorkspace()">应用</button>
+              <button onclick="applyConfig({workspace:'',clear_workspace:true})">恢复默认</button>
             </div>
             <div class="hint" id="cfg-hint"></div>
             <div class="hint" style="margin-top:8px">验收兜底命令：目标执行完后由承载层运行，退出码非 0 直接判 failed 并沉淀教训。留空不启用；支持 {workspace} / {node} / {gid} 占位。</div>
             <div class="feed">
               <input type="text" id="cfg-verify" placeholder="例如 powershell -File build_check.ps1" />
               <input type="text" id="cfg-vtimeout" style="max-width:86px" placeholder="超时秒" />
-              <button class="primary" onclick="saveConfig()">应用</button>
+              <button class="primary" onclick="saveVerify()">应用</button>
             </div>
             <div class="hint" id="cfg-vhint"></div>
             <div class="hint" style="margin-top:6px">命令超时（秒）：run_command 单次上限，外部 CLI 较慢时调大。</div>
             <div class="feed">
               <input type="text" id="cfg-ctimeout" style="max-width:86px" placeholder="默认 30" />
-              <button onclick="saveConfig()">应用</button>
+              <button onclick="saveCommandTimeout()">应用</button>
             </div>
             <div class="hint" style="margin-top:8px">WorkBuddy 无头入口：节点规格选 workbuddy_cli 后由该命令执行。stdin 收 context JSON（intent/brief/rules_text/lessons…），stdout 需输出 {"result","trace","ok"}。留空则该规格执行时明确报「未配置」。</div>
             <div class="feed">
               <input type="text" id="cfg-wbcli" placeholder="例如 python C:/path/to/headless_runner.py" />
               <input type="text" id="cfg-wbtimeout" style="max-width:86px" placeholder="超时秒" />
-              <button class="primary" onclick="saveConfig()">应用</button>
+              <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
             <div class="hint" id="cfg-wbhint"></div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
@@ -1629,7 +1630,7 @@ async function applyPreset(name) {
   if (!p) return;
   $("cfg-verify").value = p.verify_command;
   $("cfg-vtimeout").value = p.verify_timeout;
-  await saveConfig();
+  await saveVerify();
 }
 function cfgHint(r) {
   const src = r.env ? "启动环境变量" : (r.saved ? "网页配置" : "默认");
@@ -1644,17 +1645,26 @@ function wbHint(r) {
     ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）`
     : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
 }
-async function saveConfig() {
-  const r = await api("/api/config/set", {
-    workspace: $("cfg-workspace").value,
-    verify_command: $("cfg-verify").value,
-    verify_timeout: $("cfg-vtimeout").value,
-    command_timeout: $("cfg-ctimeout").value,
-    workbuddy_cli_command: $("cfg-wbcli").value,
-    workbuddy_cli_timeout: $("cfg-wbtimeout").value
-  });
-  if (!r.ok) { $("cfg-hint").textContent = r.error; return; }
+// 分区保存：每个按钮只提交自己那组字段，避免清空其它配置（尤其 workspace）
+async function applyConfig(patch) {
+  const r = await api("/api/config/set", patch);
+  if (!r.ok) { $("cfg-hint").textContent = r.error; return null; }
   cfgHint(r); cfgVHint(r); wbHint(r);
+  return r;
+}
+function saveWorkspace() {
+  return applyConfig({workspace: $("cfg-workspace").value});
+}
+function saveVerify() {
+  return applyConfig({verify_command: $("cfg-verify").value,
+                      verify_timeout: $("cfg-vtimeout").value});
+}
+function saveCommandTimeout() {
+  return applyConfig({command_timeout: $("cfg-ctimeout").value});
+}
+function saveWorkbuddy() {
+  return applyConfig({workbuddy_cli_command: $("cfg-wbcli").value,
+                      workbuddy_cli_timeout: $("cfg-wbtimeout").value});
 }
 
 $("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });

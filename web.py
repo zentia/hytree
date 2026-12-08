@@ -268,11 +268,12 @@ def set_config(body: dict) -> dict:
         if not p.is_dir():
             return {"ok": False, "error": f"目录不存在：{p}"}
         raw = str(p)
-    store.set_config("hytree_workspace", raw)
-    if raw:
+        store.set_config("hytree_workspace", raw)
         os.environ["HYTREE_WORKSPACE"] = raw
-    else:
+    elif body.get("clear_workspace"):
+        store.set_config("hytree_workspace", "")
         os.environ.pop("HYTREE_WORKSPACE", None)
+    # 空且未显式要求清空 → 保持原值，避免旧版前端全字段提交误清空
     if "verify_command" in body:
         store.set_config("verify_command", (body.get("verify_command") or "").strip())
     if "verify_timeout" in body:
