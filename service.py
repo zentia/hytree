@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import store
 import web
 import executor
+import alerts
 from decide import decide_step, render_state, tree_state_hash, next_tree_id
 from supervise import supervise_step
 from pathlib import Path
@@ -175,6 +176,12 @@ def _scheduler():
                     except Exception as ee:
                         store.log_service(datetime.now().isoformat(), None, None,
                                           "error", f"承载层直达执行失败：{ee}", 0.0)
+        # 运行时硬告警：纯读检测、不持决策锁，不影响调度继续
+        try:
+            for a in alerts.check():
+                print(f"[alert] [{a['code']}] {a['msg']}", flush=True)
+        except Exception as e:
+            print(f"[alert] 检测异常：{e}", flush=True)
         _wait_tick()
 
 
@@ -271,6 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 "steps": _steps["n"], "skipped": _steps["skipped"],
                 "busy": _busy.is_set(),
                 "activity": _activity["kind"],
+                "alerts": alerts.active(),
                 "stats": store.service_stats(),
                 "budget": {"limit": DAILY_LIMIT, "today_calls": store.today_api_calls(),
                            "halted": _budget_halted.is_set()},
