@@ -62,9 +62,10 @@
             border-radius: 8px; background-color: var(--bg);
             background-image: radial-gradient(var(--line) 1px, transparent 1px);
             background-size: 20px 20px; }
-  .canvas-inner { position: relative; transform-origin: 0 0; }
+  .canvas-inner { position: relative; transform-origin: 0 0; width: 0; height: 0; }
   .canvas.panning { cursor: grabbing; }
-  .canvas-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  .canvas-links { position: absolute; left: 0; top: 0; width: 1px; height: 1px;
+                  pointer-events: none; overflow: visible; }
   .canvas-links path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .65; }
   .canvas-links path.temp { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .9; }
   .canvas-links path.hit { stroke: transparent; stroke-width: 16; pointer-events: stroke;
@@ -402,14 +403,7 @@ function cardHtml(n) {
 function renderCanvas(tree) {
   _canvasTree = tree;
   _flat = layoutTree(tree);
-  let maxX = 600, maxY = 420;
-  Object.values(_pos).forEach(p => { maxX = Math.max(maxX, p.x + NODE_W + 80);
-                                    maxY = Math.max(maxY, p.y + 190); });
-  const inner = $("tree-inner");
-  inner.style.width = maxX + "px"; inner.style.height = maxY + "px";
-  const svg = $("tree-links");
-  svg.setAttribute("width", maxX); svg.setAttribute("height", maxY);
-  svg.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
+  // 无限坐标：inner 与连线层都不设边界，SVG 靠 overflow:visible 渲染任意正负坐标
   $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
   drawLinks();
   renderLinkBar();
@@ -463,8 +457,8 @@ document.addEventListener("pointermove", e => {
   if (_link) { _link.cur = canvasPoint(e); drawLinks(); return; }
   if (!_drag) return;
   const p = _pos[_drag.id];
-  p.x = Math.max(0, _drag.px + (e.clientX - _drag.sx) / _zoom);
-  p.y = Math.max(0, _drag.py + (e.clientY - _drag.sy) / _zoom);
+  p.x = _drag.px + (e.clientX - _drag.sx) / _zoom;
+  p.y = _drag.py + (e.clientY - _drag.sy) / _zoom;
   const card = document.querySelector(`.node-card[data-id="${CSS.escape(_drag.id)}"]`);
   if (card) { card.style.left = p.x + "px"; card.style.top = p.y + "px"; }
   drawLinks();
