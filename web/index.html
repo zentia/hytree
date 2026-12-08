@@ -57,6 +57,12 @@
           padding: 0 6px; border-radius: 4px; }
   .inh { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
          padding: 0 6px; border-radius: 4px; }
+  button.rulebtn { font-size: 11px; padding: 1px 6px; color: var(--muted); }
+  .ruleedit { margin: 6px 0 8px 20px; padding: 8px; background: var(--bg);
+              border: 1px solid var(--line); border-radius: 6px; }
+  .ruleedit input { flex: 1; }
+  .ruleedit .feed { display: flex; gap: 6px; }
+  .ruleedit .hint { margin-top: 6px; word-break: break-all; }
   .goal { font-size: 12px; color: var(--muted); margin-left: 20px; }
   .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
   .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
@@ -162,7 +168,7 @@ function nodeHtml(n, root) {
   if (own.length) h += `<span class="caps">规范 ${esc(own.join(" · "))}</span>`;
   const inherited = eff.filter(x => !own.includes(x));
   if (inherited.length) h += `<span class="inh">继承 ${esc(inherited.join(" · "))}</span>`;
-  h += `</div>`;
+  h += `<button class="rulebtn" onclick="toggleRuleEdit('${esc(n.id)}',this)">改规范</button></div>`;
   (n.goals || []).forEach(g => {
     h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;
   });
@@ -185,7 +191,7 @@ function itemHtml(it, kind) {
 }
 
 async function refresh() {
-  if (_executing) return;   // 执行期间暂停轮询，避免把"执行中"按钮冲掉
+  if (_executing || _editing) return;   // 执行/编辑期间暂停轮询，避免把未提交的 DOM 冲掉
   try {
     const [o, r, l, gs] = await Promise.all([
       api("/api/overview"), api("/api/results"), api("/log"), api("/api/goals")
@@ -245,6 +251,44 @@ async function verdict(gid, action, btn) {
 }
 
 let _executing = false;
+let _editing = false;
+let _catalog = [];
+
+async function toggleRuleEdit(nid, btn) {
+  const box = btn.closest(".tree-node");
+  const old = box.querySelector(".ruleedit");
+  if (old) { old.remove(); _editing = false; return; }
+  if (!_catalog.length) {
+    try { _catalog = (await api("/api/rules")).rules || []; } catch (e) { /* 目录不可用仍可手填 */ }
+  }
+  _editing = true;
+  const cur = (btn.closest(".tree-node").querySelector(".caps") || {}).textContent || "";
+  const ids = cur.replace(/^规范\s*/, "").split("·").map(x => x.trim()).filter(Boolean);
+  const div = document.createElement("div");
+  div.className = "ruleedit";
+  div.innerHTML = `<div class="feed">
+      <input type="text" value="${esc(ids.join(", "))}" placeholder="规范 id，逗号分隔" />
+      <button class="primary" onclick="saveRules('${esc(nid)}',this)">保存</button>
+      <button onclick="cancelRuleEdit(this)">取消</button>
+    </div><div class="hint">可选：${esc(_catalog.map(r => r.id + "(w=" + r.weight + ")").join(" ")) || "（目录未取到，可手填 id）"}</div>`;
+  box.insertBefore(div, box.children[1] || null);
+}
+
+function cancelRuleEdit(btn) {
+  btn.closest(".ruleedit").remove();
+  _editing = false;
+  refresh();
+}
+
+async function saveRules(nid, btn) {
+  const box = btn.closest(".ruleedit");
+  const raw = box.querySelector("input").value;
+  const ids = raw.split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
+  btn.disabled = true;
+  await api("/api/rules/set", {node: nid, rules: ids});
+  _editing = false;
+  refresh();
+}
 
 async function runExec(body, label, btn) {
   if (_executing) return;   // 已有执行在跑：直接忽略，不改任何按钮文字

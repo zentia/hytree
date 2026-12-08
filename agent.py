@@ -193,6 +193,17 @@ def main():
     elif cmd == "tools":
         print(f"workspace: {tools.workspace()}\n")
         print(tools.describe())
+    elif cmd == "rules":
+        import web, rules
+        if len(args) == 1:
+            for k, v in sorted(rules.RULES.items(), key=lambda x: -x[1]["weight"]):
+                print(f"  {k} (w={v['weight']}) {v['text'][:56]}")
+            for nid, ids in web.catalog()["nodes"].items():
+                print(f"  {nid}: {ids}")
+        elif len(args) >= 2:
+            ids = [x for x in args[2].split(",") if x] if len(args) >= 3 else []
+            r = web.set_rules(args[1], ids)
+            print(f"{args[1]} 规范已设为 {r['rules']}" if r["ok"] else f"节点 {args[1]} 不存在")
     elif cmd == "goals":
         import web
         for x in web.all_goals():

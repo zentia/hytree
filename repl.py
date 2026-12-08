@@ -24,6 +24,7 @@ HELP = """命令：
   x <序号>       重试执行失败项
   g              列出全部目标      d <序号>  删除目标
   e <序号>       立即执行该目标     e all    执行全部待办
+  rl             列出规范目录        sr <节点> <id,...>  修改节点规范
   t              树结构          l        最近日志
   h              帮助            q        退出并停止服务
 """
@@ -163,6 +164,25 @@ def cmd_exec(arg: str, goal_order: list[str]):
     print(f"已执行 {r['count']} 个目标" if r["count"] else f"{gid} 不是 pending 状态或无可执行目标")
 
 
+def cmd_rules(arg: str):
+    import web, rules
+    parts = arg.split()
+    if not parts:
+        print("规范目录（按权重）：")
+        for k, v in sorted(rules.RULES.items(), key=lambda x: -x[1]["weight"]):
+            print(f"  {k} (w={v['weight']}) {v['text'][:56]}")
+        print("节点规范：")
+        for nid, ids in web.catalog()["nodes"].items():
+            print(f"  {nid}: {ids}")
+        return
+    if len(parts) < 2:
+        print("用法：sr <节点> <规范id,规范id> （空串清空）")
+        return
+    nid, ids = parts[0], [x for x in parts[1].split(",") if x]
+    r = web.set_rules(nid, ids)
+    print(f"{nid} 规范已设为 {r['rules']}" if r["ok"] else f"节点 {nid} 不存在")
+
+
 def cmd_log():
     rows = store.recent_service_log(10)
     for r in rows:
@@ -215,6 +235,10 @@ def main():
             cmd_delete(arg, goal_order)
         elif cmd in ("e", "exec"):
             cmd_exec(arg, goal_order)
+        elif cmd in ("rl", "rules"):
+            cmd_rules(arg)
+        elif cmd in ("sr", "setrules"):
+            cmd_rules(arg)
         elif cmd in ("t", "tree"):
             print(render_state(store.load()))
         elif cmd in ("l", "log"):

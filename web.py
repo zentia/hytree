@@ -100,6 +100,20 @@ def all_goals(tree=None) -> list[dict]:
     return out
 
 
+def catalog() -> dict:
+    return {"rules": [{"id": k, "weight": v["weight"], "text": v["text"],
+                       "tools": v.get("tools", []), "hint": v.get("hint", "")}
+                      for k, v in rules.RULES.items()],
+            "nodes": {nid: n.rules for nid, n in store.load().nodes.items()}}
+
+
+def set_rules(nid: str, ids) -> dict:
+    """人工修改节点规范；非法 id 直接丢弃，不落库。"""
+    clean = rules.normalize(ids)
+    ok = store.set_node_rules(nid, clean)
+    return {"ok": ok, "node": nid, "rules": clean}
+
+
 def delete(gid: str) -> dict:
     return {"ok": store.delete_goal(gid), "gid": gid}
 
@@ -112,9 +126,10 @@ def execute(node_id: str = "") -> dict:
     with service._lock:
         tree = store.load()
         done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
-        handled = merge_external_changes(tree, protected=set(done.keys()))
+        handled, rule_nids = merge_external_changes(tree, protected=set(done.keys()))
         store.save(tree)
         store.clear_deletions(handled)
+        store.clear_rule_changes(rule_nids)
     return {"ok": True, "count": len(done),
             "done": {k: v[:140] for k, v in done.items()}}
 

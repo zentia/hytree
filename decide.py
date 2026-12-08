@@ -42,6 +42,7 @@ SYSTEM_PROMPT = (
     '{"action":"rebalance","parent":"父节点"}\n'
     '{"action":"abstract"}\n'
     '{"action":"assign"}\n'
+    '{"action":"tune_rules","node":"子节点名"}\n'
     '{"action":"refine"}\n'
     '{"action":"exec","node":"叶子节点名"}\n'
     '{"action":"prune","node":"空节点名"}\n'
@@ -51,6 +52,8 @@ SYSTEM_PROMPT = (
     "- rebalance 只在目标重心明显漂移时执行。\n"
     "- abstract 用于父模型需要重新抽象子树、整理更明确目标反哺时。\n"
     "- assign 用于出现未指派规格的子模型时（父的唯一决定权）。\n"
+    "- tune_rules 只在目标重心变化、执行失败或出现新证据时，由父优化【直接子节点】的规范；"
+    "规范已合适时不要重复调整。\n"
     "- refine 用于存在反哺建议、需子模型自行决定是否采纳时。\n"
     "- exec 用于存在 pending 目标、需要真正执行时。\n"
     "- prune 只用于【没有任何具体目标】的空节点（父节点仅含归类目标也算空）；"
@@ -209,6 +212,12 @@ def apply_action(tree: Tree, action: dict) -> str:
         tree._protected = set(done.keys())
         return f"执行 {len(done)} 个待办目标"
 
+    if kind == "tune_rules":
+        nid = action.get("node")
+        if nid in tree.nodes:
+            return tree.tune_rules(tree.nodes[nid])
+        return f"tune_rules 无效：{nid} 不存在"
+
     if kind == "prune":
         node = action.get("node")
         if node in tree.nodes:
@@ -281,17 +290,24 @@ def merge_external_changes(tree: Tree, protected: set[str] | None = None):
                 g.status = fg.status
                 g.result = fg.result
                 g.success_criteria = fg.success_criteria
-    return list(deletions)
+    # 人工修改的规范用显式记录合并，不能靠"库里与快照不同"推断
+    rule_nids = []
+    for nid, ids in store.pending_rule_changes():
+        if nid in tree.nodes:
+            tree.nodes[nid].rules = ids
+            rule_nids.append(nid)
+    return list(deletions), rule_nids
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
     # exec 动作刚产出的状态不能被库里的旧快照回退（与 web.execute 同理）
     protected = getattr(tree, "_protected", None)
-    handled = merge_external_changes(tree, protected=protected)
+    handled, rule_nids = merge_external_changes(tree, protected=protected)
     store.save(tree)
     if protected is not None:
         del tree._protected
-    store.clear_deletions(handled)   # 只清本次已合并的，避免误删竞态新增的记录
+    store.clear_deletions(handled)        # 只清本次已合并的，避免误删竞态新增的记录
+    store.clear_rule_changes(rule_nids)
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0
     calls = api_calls() - c0

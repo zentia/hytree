@@ -183,6 +183,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/goals":
             self._send({"goals": web.all_goals()})
             return
+        if self.path == "/api/rules":
+            self._send(web.catalog())
+            return
         if self.path == "/status":
             self._send({
                 "running": _running.is_set(), "paused": _paused.is_set(),
@@ -221,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
             # 避免与决策的 store.save 产生 lost update，也不被决策锁阻塞。
             n = enqueue(intent)
             self._send({"ok": True, "intent": intent, "queued": n})
+        elif self.path == "/api/rules/set":
+            self._send(web.set_rules(body.get("node", ""), body.get("rules", [])))
         elif self.path == "/api/exec":
             self._send(web.execute(body.get("node", "")))
         elif self.path == "/api/delete":

@@ -301,14 +301,17 @@ class Tree:
                            rules_map: dict) -> dict[str, str]:
         """应用指派；兼容旧缓存里 dict 形态的规格值。"""
         result = {}
-        parent.rules = rules.normalize(rules_map.get(parent.node_id))
+        # 已有规范优先保留：人工修改或 tune_rules 的调整不应被 assign 缓存覆盖
+        if not parent.rules:
+            parent.rules = rules.normalize(rules_map.get(parent.node_id))
         for c in parent.children:
             raw = assignments.get(c.node_id)
             spec = raw.get("model") if isinstance(raw, dict) else raw
             if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
             c.model = spec
-            c.rules = rules.normalize(rules_map.get(c.node_id))
+            if not c.rules:
+                c.rules = rules.normalize(rules_map.get(c.node_id))
             result[c.node_id] = spec
         return result
 
@@ -336,6 +339,41 @@ class Tree:
             total += len(self._apply_assignments(p, payload.get("assignments", {}),
                                                  payload.get("rules", {})))
         return total
+
+    def tune_rules(self, child: Node) -> str:
+        """父模型优化【直接子节点】的规范（唯一决定权的延伸）。
+
+        依据目标本质、父链规范、当前规范与最近执行结果做局部调整；
+        不修改自身或其它层级，也不绕过 effective() 的父链合并。
+        """
+        parent = child.parent
+        if parent is None:
+            return f"{child.node_id} 是根节点，没有父模型可优化其规范"
+        eff = [x["id"] for x in rules.effective(child)]
+        goals = [g for g in child.goals.values() if not g.id.startswith("_")]
+        evidence = "\n".join(
+            f"- {g.intent[:80]} [{g.status}] {g.result.splitlines()[0][:120] if g.result else ''}"
+            for g in goals) or "（无目标）"
+        system = (
+            "你是模型树中的父模型，可以优化【直接子节点】的规范。\n"
+            f"{rules.describe()}\n"
+            "规范同时是权重、约束、技能、连接器与插件；带 tools 的规范会开启工具通道。\n"
+            "依据目标本质、父链规范与最近执行结果做最小必要调整；"
+            "冲突时以父链规范为准，必要时加入 inherit_parent。\n"
+            "只输出 JSON：{\"rules\":[\"规范id\",...]}"
+        )
+        user = (f"父链规范：{eff}\n子节点当前规范：{child.rules}\n"
+                f"子节点目标与最近结果：\n{evidence}")
+        raw = self.client.chat(system, user)
+        try:
+            ids = rules.normalize(json.loads(raw).get("rules", []))
+        except json.JSONDecodeError:
+            ids = []
+        if not ids or ids == child.rules:
+            return f"{child.node_id} 规范无需调整"
+        old = child.rules
+        child.rules = ids
+        return f"父 {parent.node_id} 优化 {child.node_id} 规范：{old} → {ids}"
 
     # --- 能力重排（由大模型判断重心） -------------------------------------
     def rebalance(self, parent: Node) -> dict[str, list[str]]:

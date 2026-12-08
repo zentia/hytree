@@ -73,6 +73,11 @@ def _ensure_schema(conn: sqlite3.Connection):
             ts     TEXT NOT NULL,
             PRIMARY KEY (run_id, tick)
         );
+        CREATE TABLE IF NOT EXISTS rule_changes (
+            nid   TEXT PRIMARY KEY,
+            rules TEXT NOT NULL,
+            ts    TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS deleted_goals (
             gid TEXT PRIMARY KEY,
             ts  TEXT NOT NULL
@@ -362,6 +367,49 @@ def clear_deletions(gids: list[str]):
     try:
         with conn:
             conn.executemany("DELETE FROM deleted_goals WHERE gid=?", [(g,) for g in gids])
+    finally:
+        conn.close()
+
+
+def set_node_rules(nid: str, ids: list[str]) -> bool:
+    """人工修改节点规范：局部更新 data["_rules"]，并写显式变更记录。
+
+    变更记录供决策步合并，避免被全量 save 的旧快照覆盖。
+    """
+    conn = _connect()
+    try:
+        with conn:
+            row = conn.execute("SELECT data FROM nodes WHERE node_id=?", (nid,)).fetchone()
+            if row is None:
+                return False
+            data = json.loads(row[0])
+            data["_rules"] = ids
+            conn.execute("UPDATE nodes SET data=? WHERE node_id=?",
+                         (json.dumps(data, ensure_ascii=False), nid))
+            conn.execute("INSERT OR REPLACE INTO rule_changes VALUES (?,?,?)",
+                         (nid, json.dumps(ids, ensure_ascii=False),
+                          datetime.now().isoformat()))
+        return True
+    finally:
+        conn.close()
+
+
+def pending_rule_changes() -> list[tuple[str, list[str]]]:
+    conn = _connect()
+    try:
+        return [(nid, json.loads(blob))
+                for nid, blob in conn.execute("SELECT nid, rules FROM rule_changes")]
+    finally:
+        conn.close()
+
+
+def clear_rule_changes(nids: list[str]):
+    if not nids:
+        return
+    conn = _connect()
+    try:
+        with conn:
+            conn.executemany("DELETE FROM rule_changes WHERE nid=?", [(n,) for n in nids])
     finally:
         conn.close()
 

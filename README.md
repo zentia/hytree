@@ -66,8 +66,9 @@ python -u agent.py cache [clear]              # 查看归纳缓存条数 / 清�
 python -u agent.py reset                      # 清空
 
 # 常驻服务接口：GET / (控制台) /status /tree /log /runs /budget
-#                     /api/overview /api/results /api/goals
-#              POST /add {"intent":"..."} /api/verdict /api/delete /api/exec /step /pause /resume /shutdown
+#                     /api/overview /api/results /api/goals /api/rules
+#              POST /add {"intent":"..."} /api/verdict /api/delete /api/exec
+#                     /api/rules/set /step /pause /resume /shutdown
 # 配置：HYTREE_HOST / HYTREE_PORT / HYTREE_INTERVAL（调度间隔秒）
 #      HYTREE_DAILY_CALL_LIMIT=5000（单日调用异常线，0=不限）
 #      HYTREE_MAX_STEPS=6（单个目标的工具轮数上限）
@@ -128,6 +129,12 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 消费链：`_apply_assignments` 写 `node.model` 与各节点 `rules` → `executor.execute_goal` 调 `rules.resolve(node)` → `runtime.run(rules_text=..., allowed=...)`。`SYSTEM_TEMPLATE` 只列被允许的工具，规范文本追加到 system，`tools.execute` 之前再次校验工具名，越权调用直接返回错误。父链上没有任何规范开启工具时放开全部工具（保持"发挥最大能力"）。`normalize` 兼容旧缓存里 dict 形态的规格值。
 
 Web 树节点显示「规范 …」与「继承 …」两种标签，后者是从父链合并来的规范。
+
+**父节点优化子规范**：动作集 `tune_rules`（`core.Tree.tune_rules`）让父模型在运转中依据目标本质、父链规范、当前规范与最近执行结果，优化【直接子节点】的规范；只在重心变化、执行失败或出现新证据时使用，不修改自身或其它层级，也不绕过 `effective()` 的父链合并。
+
+**人工修改规范**：Web 每个节点行的「改规范」按钮（内联输入、逗号分隔 id，编辑期间暂停轮询）、REPL `rl` 列目录 / `sr <节点> <id,...>` 修改、CLI `agent.py rules`，以及 `GET /api/rules`（目录与各节点规范）、`POST /api/rules/set {"node":...,"rules":[...]}`。非法 id 由 `rules.normalize` 丢弃。
+
+人工修改走 `store.set_node_rules` **局部更新** `data["_rules"]` 并写 `rule_changes` 显式记录；决策步提交前由 `merge_external_changes` 应用该记录、提交后只清已处理的，避免被全量 save 覆盖。另外 `_apply_assignments` **只给尚无规范的节点写入**（缓存签名不含规范），因此人工修改与 `tune_rules` 的结果不会被 `assign` 缓存覆盖回去。
 
 安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
