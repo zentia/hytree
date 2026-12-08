@@ -121,7 +121,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态；**pending 项带「执行」按钮**，标题处有「执行全部待办」
 - 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
 
-**删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide._merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
+**删除目标**：三个入口都支持——Web 各处删除按钮（点击即删，无二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide.merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
 
 **目标编号与派生去重**：`decide.next_tree_id` 按现存 gid/nid 取最大值 +1 生成 `g*`/`N*`，不再用 `len(tree.nodes)`（prune 删节点后编号会回收、撞上历史 gid）；`plant` 与投喂事件都统一走它。SYSTEM_PROMPT 明确要求 `plant` 不得派生与已有目标语义重复或仅换措辞的需求。注意这是**引导而非硬指标**，语义相似度仍由模型判断。
 

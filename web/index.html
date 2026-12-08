@@ -292,7 +292,6 @@ async function retryAndExec(gid, nid, btn) {
 }
 
 async function delGoal(gid, btn) {
-  if (!confirm("确认删除目标 " + gid + " ？此操作不可撤销。")) return;
   btn.disabled = true;
   await api("/api/delete", {gid});
   refresh();
