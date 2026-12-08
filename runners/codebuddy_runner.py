@@ -1,0 +1,108 @@
+"""
+hytree workbuddy_cli 执行后端桥接（可插拔 runner 骨架）。
+
+契约（由 backends.WorkbuddyCliBackend 调用）：
+  stdin  收 context JSON：intent / model / scope / clearer / rules_text /
+          allowed / plugins / brief / lessons
+  stdout 输出 {"result": "...", "trace": [...], "ok": true}
+
+实现：把 context 组装成 prompt 交给本机 `codebuddy -p`（无头模式），
+再把 CLI 输出翻译成契约格式。前置条件是 codebuddy 已完成 /login；
+未登录或命令失败时明确返回 ok=false，绝不伪造结论。
+
+配置方式（待无头入口就绪后）：
+  config.workbuddy_cli_command = "C:/Python314/python.exe I:/OSGame/hytree/runners/codebuddy_runner.py"
+可用环境变量微调：
+  HYTREE_CB_MODEL        codebuddy --model 参数
+  HYTREE_CB_TIMEOUT      子进程超时秒（默认 900）
+  HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+def build_prompt(ctx: dict) -> str:
+    parts = [f"目标：{ctx.get('intent', '')}"]
+    if ctx.get("brief"):
+        parts.append(f"本节点职责与背景：{ctx['brief']}")
+    if ctx.get("rules_text"):
+        parts.append(f"本次规范：\n{ctx['rules_text']}")
+    if ctx.get("scope"):
+        parts.append("边界：" + ", ".join(map(str, ctx["scope"])))
+    if ctx.get("clearer"):
+        parts.append(f"父模型建议的目标表述（仅供参考）：{ctx['clearer']}")
+    lessons = ctx.get("lessons") or []
+    if lessons:
+        parts.append("历史验收失败教训：\n" + "\n".join(
+            f"- {(x.get('reason') or x.get('result') or '')[:200]}" for x in lessons))
+    parts.append("请真正落地改动，结论只写【改动】（改了哪些文件与改动点）"
+                 "与【验收】（可执行验收步骤、未验证项）两节，不写过程复述。")
+    return "\n\n".join(parts)
+
+
+def emit(result: str, trace: list[str], ok: bool):
+    print(json.dumps({"result": result, "trace": trace, "ok": ok},
+                     ensure_ascii=False))
+
+
+def main():
+    try:
+        ctx = json.load(sys.stdin)
+    except (ValueError, OSError) as e:
+        emit(f"runner 无法解析 stdin context：{e}", [], False)
+        return
+    cmd = ["codebuddy", "-p", "--output-format", "json"]
+    model = os.environ.get("HYTREE_CB_MODEL", "").strip()
+    if model:
+        cmd += ["--model", model]
+    extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "").strip()
+    if extra:
+        cmd += shlex.split(extra)
+    exe = shutil.which("codebuddy") or ""
+    if not exe:
+        for candidate in (os.path.expandvars(r"%APPDATA%\npm\codebuddy.cmd"),
+                          os.path.expandvars(r"%APPDATA%\npm\codebuddy")):
+            if os.path.isfile(candidate):
+                exe = candidate
+                break
+    if not exe:
+        emit("未找到 codebuddy CLI（PATH 与 %APPDATA%\\npm 均无），请先安装或给出绝对路径",
+             [], False)
+        return
+    cmd[0] = exe
+    cmd.append(build_prompt(ctx))
+    try:
+        timeout = float(os.environ.get("HYTREE_CB_TIMEOUT", "900"))
+        p = subprocess.run(subprocess.list2cmdline(cmd), shell=True,
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
+        return
+    except OSError as e:
+        emit(f"codebuddy 无头执行启动失败：{e}", [], False)
+        return
+    out = (p.stdout or "").strip()
+    err = (p.stderr or "").strip()
+    if "Authentication required" in out or "Authentication required" in err:
+        emit("codebuddy 未登录：请先在终端执行 /login，再启用 workbuddy_cli 后端", [], False)
+        return
+    text = out
+    try:
+        data = json.loads(out)
+        if isinstance(data, dict):
+            text = str(data.get("result") or data.get("content") or data.get("text") or out)
+    except (ValueError, TypeError):
+        pass
+    ok = p.returncode == 0 and bool(text)
+    emit(text or (err or "codebuddy 无输出"), ["[runner] codebuddy -p 完成"], ok)
+
+
+if __name__ == "__main__":
+    main()
