@@ -66,6 +66,10 @@ def _config(key: str, default: str) -> str:
 HY_ABSTRACT_MODEL = "hy4-flash"
 HY_CHILD_MODEL = "hy4"
 
+# 叶子节点可指派的执行后端规格（单一源）。workbuddy_cli 是可插拔占位，
+# 待 WorkBuddy 无头入口就绪后由 backends.WorkbuddyCliBackend 接上。
+EXEC_SPECS = ("hy4", "hy4-flash", "workbuddy_cli")
+
 
 def abstract_client(**kwargs) -> "HunyuanClient":
     """父模型/抽象层客户端（hy4-flash）。"""

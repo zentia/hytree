@@ -23,7 +23,7 @@ from typing import Optional
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
 import rules
-from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
+from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL, EXEC_SPECS
 
 
 def _subtree_signature(parent: Node) -> str:
@@ -274,7 +274,8 @@ class Tree:
         system = (
             "你是模型树中的父模型群，拥有唯一一项决定权：为每个子模型决定模型规格，"
             "并为【每个节点（含父节点自己）】选择规范。\n"
-            f"可选规格：{HY_CHILD_MODEL}（完整能力）；{HY_ABSTRACT_MODEL}（轻量）。\n"
+            f"可选规格：{HY_CHILD_MODEL}（完整能力）；{HY_ABSTRACT_MODEL}（轻量）；"
+            "workbuddy_cli（WorkBuddy 无头执行后端，目标需要外部服务或多步工具链时才用）。\n"
             f"{rules.describe()}\n"
             "规范同时是权重、约束、技能、连接器与插件：带 tools 的规范会开启对应工具通道，"
             "带 hint 的规范会注入操作提示，weight 决定注入优先级。\n"
@@ -307,7 +308,7 @@ class Tree:
         for c in parent.children:
             raw = assignments.get(c.node_id)
             spec = raw.get("model") if isinstance(raw, dict) else raw
-            if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
+            if spec not in EXEC_SPECS:
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
             c.model = spec
             if not c.rules:

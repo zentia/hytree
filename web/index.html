@@ -880,6 +880,7 @@ function treeEditHtml(n) {
         <option value="" ${!n.model ? "selected" : ""}>未指派</option>
         <option value="hy4" ${n.model === "hy4" ? "selected" : ""}>hy4</option>
         <option value="hy4-flash" ${n.model === "hy4-flash" ? "selected" : ""}>hy4-flash</option>
+        <option value="workbuddy_cli" ${n.model === "workbuddy_cli" ? "selected" : ""}>workbuddy_cli</option>
       </select>
       <button class="primary" onclick="submitTreeEdit('${esc(n.id)}','set_model')">保存</button>
     </div>

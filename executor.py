@@ -23,7 +23,7 @@ from typing import Optional
 from protocol import Goal, Node
 from core import Tree
 from hunyuan import child_client, HY_CHILD_MODEL
-import runtime
+import backends
 import rules
 import store
 import tools
@@ -62,10 +62,11 @@ def execute_goal(node: Node, goal: Goal, on_step=None) -> tuple[str, list[str], 
     on_step 把每一步工具调用实时上报，供网页展示执行中的细节。
     """
     text, allowed, plugins = rules.resolve(node)
-    return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
-                       rules_text=text, allowed=allowed, plugins=plugins,
-                       brief=node.brief, on_step=on_step,
-                       lessons=store.lessons_for(node.node_id))
+    return backends.resolve_backend(node.model).run(
+        intent=goal.intent, model=node.model, scope=goal.scope,
+        clearer=goal.clearer, rules_text=text, allowed=allowed,
+        plugins=plugins, brief=node.brief, on_step=on_step,
+        lessons=store.lessons_for(node.node_id))
 
 
 def verify(node: Node, goal: Goal) -> tuple[bool, str] | None:
