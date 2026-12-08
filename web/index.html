@@ -80,6 +80,19 @@
                  border-radius: 8px; box-shadow: 0 6px 20px #0008; }
   .canvas-menu button { display: block; width: 100%; text-align: left;
                         font-size: 12px; padding: 6px 8px; }
+  .inspector { position: absolute; right: 12px; top: 12px; width: 292px; z-index: 20;
+    max-height: calc(100% - 24px); overflow: auto; cursor: default;
+    background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px;
+    padding: 10px 12px; font-size: 12px; box-shadow: 0 6px 20px #0008; }
+  .inspector h3 { margin: 0 0 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .inspector h3 .spacer { flex: 1; }
+  .inspector .row { margin: 4px 0; color: var(--muted); }
+  .inspector .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .inspector .goal-full, .inspector .rule-full { margin: 4px 0; padding: 5px 7px;
+    background: var(--bg); border-radius: 5px; }
+  .inspector .rule-full .txt { color: var(--fg); }
+  .inspector .tags { color: var(--muted); font-size: 11px; }
+  .node-card.selected-card { border-color: var(--accent); box-shadow: 0 0 0 2px #6ea8fe44; }
   .node-card { position: absolute; width: 228px; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
     box-shadow: 0 2px 10px #0005; cursor: grab; user-select: none; }
@@ -210,10 +223,11 @@
             <svg class="canvas-links" id="tree-links"></svg>
             <div id="tree-cards"></div>
           </div>
+          <div class="inspector" id="node-inspector" style="display:none"></div>
         </div>
         <div class="canvas-menu" id="canvas-menu" style="display:none"></div>
         <div id="link-bar"></div>
-        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；空白处右键创建节点，在节点上右键创建其子节点。</div>
+        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；**点击卡片查看详细信息**；空白处右键创建节点，在节点上右键创建其子节点。</div>
       </section>
       <section>
         <h2>全部目标 <span class="count" id="goals-count"></span>
@@ -276,7 +290,7 @@ async function api(path, body) {
 
 const NODE_W = 228, COL = 290, ROW = 150;
 let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
-let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null, _selectedLink = null;
+let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null, _selectedLink = null, _selectedNode = null;
 const POS_KEY = "hytree_node_pos", VIEW_KEY = "hytree_canvas_view";
 
 function savedPos() {
@@ -394,6 +408,8 @@ function renderCanvas(tree) {
   $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
   drawLinks();
   renderLinkBar();
+  renderInspector();
+  if (_selectedNode) selectNode(_selectedNode);
   applyView();
 }
 
@@ -405,6 +421,7 @@ function canvasPoint(e) {
 
 document.addEventListener("pointerdown", e => {
   if (!e.target.closest("#canvas-menu")) closeCanvasMenu();
+  if (e.target.closest("#node-inspector")) return;
   const hit = e.target.closest("path.hit");
   if (hit) {
     selectLink(hit.dataset.parent, hit.dataset.child);
@@ -419,12 +436,14 @@ document.addEventListener("pointerdown", e => {
   }
   const card = e.target.closest(".node-card");
   if (!card && e.target.closest("#tree")) {
+    closeInspector();
     _panning = {sx: e.clientX, sy: e.clientY, px: _pan.x, py: _pan.y};
     $("tree").classList.add("panning");
     e.preventDefault(); return;
   }
   if (!card || e.target.closest("button,select,input,.port")) return;
   const id = card.dataset.id;
+  selectNode(id);
   _drag = {id, sx: e.clientX, sy: e.clientY, px: _pos[id].x, py: _pos[id].y};
   card.setPointerCapture(e.pointerId);
   e.preventDefault();
@@ -571,7 +590,7 @@ function closeCanvasMenu() {
 }
 
 function canvasContextMenu(e) {
-  if (!e.target.closest("#tree")) return;
+  if (!e.target.closest("#tree") || e.target.closest("#node-inspector")) return;
   e.preventDefault();
   const w = canvasPoint(e);
   const card = e.target.closest(".node-card");
@@ -594,6 +613,120 @@ async function ctxCreate(parent, x, y) {
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
   refresh();
+}
+
+function renderLinkBar() {
+  const bar = $("link-bar");
+  if (!_selectedLink) { bar.innerHTML = ""; bar.className = ""; return; }
+  const {parent, child} = _selectedLink;
+  const ancestors = (id) => {
+    const out = new Set([id]);
+    let cur = id;
+    while (true) {
+      const n = _flat.find(x => x.id === cur);
+      if (!n || !n.parent || out.has(n.parent)) break;
+      out.add(n.parent); cur = n.parent;
+    }
+    return out;
+  };
+  const descendants = (id) => new Set(_flat.filter(x => ancestors(x.id).has(id)).map(x => x.id));
+  const badParent = descendants(child);   // 不能把子节点的后代设为父
+  const badChild = ancestors(parent);     // 不能把父节点的祖先设为子
+  const opts = (sel, bad) => _nodeIds.filter(x => !bad.has(x)).map(x =>
+    `<option value="${esc(x)}" ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
+  bar.className = "link-bar";
+  bar.innerHTML = `<b>连线</b> 父 <b>${esc(parent)}</b> → 子 <b>${esc(child)}</b>
+    <div class="feed">
+      <span>父节点</span><select id="lb-parent">${opts(parent, badParent)}</select>
+      <span>子节点</span><select id="lb-child">${opts(child, badChild)}</select>
+      <button class="primary" onclick="applyLinkEdit()">应用</button>
+      <button class="del" onclick="breakLink()">断开</button>
+      <button onclick="_selectedLink=null;renderCanvas(_canvasTree)">取消</button>
+    </div>`;
+}
+
+function selectLink(parent, child) {
+  _selectedLink = {parent, child};
+  drawLinks(); renderLinkBar();
+}
+
+async function applyLinkEdit() {
+  if (!_selectedLink) return;
+  const np = $("lb-parent").value, nc = $("lb-child").value;
+  const {parent, child} = _selectedLink;
+  if (np === nc) { $("exec-hint").className = "hint err";
+                   $("exec-hint").textContent = "父节点与子节点不能相同"; return; }
+  if (nc !== child) {
+    await api("/api/tree/edit", {op: "detach", node: child});
+    await api("/api/tree/edit", {op: "move", node: nc, parent});
+  }
+  if (np !== parent) {
+    const target = nc !== child ? nc : child;
+    await api("/api/tree/edit", {op: "move", node: target, parent: np});
+  }
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线两端已更新";
+  refresh();
+}
+
+async function breakLink() {
+  if (!_selectedLink) return;
+  await api("/api/tree/edit", {op: "detach", node: _selectedLink.child});
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线已断开（子节点变为游离根）";
+  refresh();
+}
+
+function selectNode(nid) {
+  _selectedNode = nid;
+  renderInspector();
+  document.querySelectorAll(".node-card").forEach(c =>
+    c.classList.toggle("selected-card", c.dataset.id === nid));
+}
+
+function closeInspector() {
+  _selectedNode = null;
+  const el = $("node-inspector");
+  if (el) el.style.display = "none";
+  document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
+}
+
+function renderInspector() {
+  const el = $("node-inspector");
+  if (!el) return;
+  const n = _flat.find(x => x.id === _selectedNode);
+  if (!n) { el.style.display = "none"; return; }
+  const nd = n.node, d = _ruleDetail[n.id] || {};
+  const eff = d.effective || [];
+  let h = `<h3><span class="nid">${esc(n.id)}</span>
+    <span class="w">${nd.children && nd.children.length ? "父" : "子"}</span>
+    <span class="spacer"></span><button onclick="closeInspector()">×</button></h3>`;
+  h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
+    · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
+  h += `<div class="sec"><b>目标（${(nd.goals || []).length}）</b>`;
+  h += (nd.goals || []).length ? (nd.goals || []).map(g =>
+    `<div class="goal-full">${esc(g.intent)}
+      <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}</div></div>`).join("")
+    : '<div class="row">无目标</div>';
+  h += `</div><div class="sec"><b>规范（有效 ${eff.length}）</b>`;
+  h += eff.length ? eff.map(id => {
+    const r = _ruleCache[id] || {};
+    return `<div class="rule-full"><div class="txt">${esc(r.alias || id)} · ${esc(id)}
+      (w=${esc(r.weight)})</div><div class="tags">${esc(r.text || "")}</div>
+      ${r.hint ? `<div class="tags">技能：${esc(r.hint)}</div>` : ""}
+      <div class="tags">工具 ${esc((r.tools || []).join(", ") || "—")}
+        ${r.plugin ? ` · 插件 ${esc(r.plugin)}` : ""}</div></div>`;
+  }).join("") : '<div class="row">无规范（放开全部工具）</div>';
+  h += `<div class="tags">开启工具：${esc((d.tools || []).join(", ") || "—")}</div></div>`;
+  if (nd.children && nd.children.length)
+    h += `<div class="sec"><b>子节点</b><div class="row">${esc(nd.children.map(c => c.id).join(" · "))}</div></div>`;
+  h += `<div class="sec feed">
+    <button onclick="toggleNodeRules('${esc(n.id)}')">规范明细</button>
+    <button onclick="toggleTreeEdit('${esc(n.id)}')">编辑</button></div>`;
+  el.innerHTML = h;
+  el.style.display = "block";
 }
 
 function toggleFullscreen() {
