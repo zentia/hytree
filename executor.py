@@ -96,30 +96,43 @@ def verify(node: Node, goal: Goal) -> tuple[bool, str] | None:
         return False, f"验收命令执行失败：{e}"
 
 
-# 两类语义失败：结论自己承认没落地 / 工具通道被权限或宿主拒绝
+# 三类语义失败：结论自己承认没落地 / 工具通道被权限或宿主拒绝 / 声明无任何写入改动
 SELF_CHECK_MARKS = (
     "目标未完全落地", "目标未落地", "目标未完成", "未能完全落地", "未完全实现",
     "无法在本轮完成", "未能完成任何实际落地", "未实际落地",
 )
 SELF_CHECK_REJECT_MARKS = (
     "工具调用均被宿主拒绝", "工具调用被拒绝", "工具调用被权限拒绝",
+    "工具调用均被权限拒绝", "Permission ... denied",
     "permission prompts are not available", "this tool requires approval",
 )
+SELF_CHECK_NOWRITE_MARKS = (
+    "未对工程代码做任何写入改动", "未做任何写入改动", "未对工程代码做写入",
+    "本次未进行任何写入", "无任何实际落地",
+)
+# 只读型目标本就不该改文件，声明"无写入"属于正常结论，豁免第三类
+SELF_CHECK_READONLY_MARKS = ("本次为只读检查", "只读检查", "只读目标", "不改代码")
 
 
 def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
-    """承载层结论级自检：不依赖模型自觉，抓结论开头自己承认没落地或工具被拒的措辞。
+    """承载层结论级自检：不依赖模型自觉，抓结论里承认没落地/工具被拒/无写入改动的措辞。
 
-    只看结论前 120 字，避开【验收】段里正常的"未验证项"表述，降低误判。
+    探测范围 = 结论开头 120 字 + 【验收】段前 600 字（工具被拒常写在"未验证项"里）；
+    只读型目标豁免"声明无写入改动"，避免把正常的只读检查判成失败。
     """
     head = goal.result.split("\n\n[工具轨迹]\n")[0].strip()
-    probe = head[:120]
+    verify = head[head.index("【验收】"):][:600] if "【验收】" in head else ""
+    probe = head[:120] + "\n" + verify
+    readonly = any(m in probe for m in SELF_CHECK_READONLY_MARKS)
     # 先查更具体的"工具被拒"，避免被同段里泛化的"无法完成"抢先命中
     hit = next((m for m in SELF_CHECK_REJECT_MARKS if m in probe), None)
     kind = "工具通道被拒绝"
     if hit is None:
         hit = next((m for m in SELF_CHECK_MARKS if m in probe), None)
         kind = "目标语义未落地"
+    if hit is None and not readonly:
+        hit = next((m for m in SELF_CHECK_NOWRITE_MARKS if m in probe), None)
+        kind = "声明无写入改动"
     if hit is None:
         return None
     return False, f"结论自检命中「{hit}」（{kind}）：{head[:300]}"
