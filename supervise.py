@@ -55,7 +55,7 @@ SYSTEM_PROMPT = (
     '{"action":"tune_rules","node":"子节点"}\n'
     '{"action":"tune_brief","node":"节点","brief":"润色后的职责说明"}\n'
     '{"action":"briefs","items":[{"node":"节点","brief":"职责说明"},...]}\n'
-    '{"action":"plant","node":"叶子节点","intent":"修复目标描述"}\n'
+    '{"action":"plant","node":"叶子节点id（N开头）","intent":"修复目标描述"}\n'
     '{"action":"prune","node":"空节点"}\n'
     '{"action":"idle"}\n'
     "\n【约束】\n"
@@ -78,7 +78,8 @@ SYSTEM_PROMPT = (
     "rebalance 只在目标重心明显漂移时用。\n"
     "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
     "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
-    "匹配【工程事实】的节点代码锚点或已有节点职责来选节点；intent 要写清错误码、文件、行号"
+    "匹配【工程事实】的节点代码锚点或已有节点职责来选节点；node 必须填 render_scan 行首的 N 开头节点 id，"
+    "不要填中文标题；intent 要写清错误码、文件、行号"
     "与修复要求，并明确要求改完重新编译验证。监管自己不改代码（没有工具），由执行模型执行该目标；"
     "已有同类 pending 修复目标时不要重复 plant。FAIL 未派发修复目标前不要选 idle、不要 expand。\n"
     "- 【验收失败教训】是人工拒绝执行结果时沉淀的硬事实。某节点若因同类问题被拒，"
@@ -362,8 +363,14 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
         if not intent:
             return "plant 无效：intent 为空"
         node = tree.nodes.get(nid)
+        if node is None and nid:
+            # 监管模型偶尔把中文标题当 id 填，按标题回查一次
+            match = next((x for x in tree.nodes.values()
+                          if x.data.get("_title", "") == nid), None)
+            if match is not None:
+                nid, node = match.node_id, match
         if node is None:
-            return f"plant 无效：{nid} 不存在"
+            return f"plant 无效：{nid} 不存在（node 应为 N 开头的节点 id）"
         if node.children:
             return f"plant 拒绝：{nid} 是父节点，修复目标必须挂在叶子节点"
         for g in node.goals.values():
