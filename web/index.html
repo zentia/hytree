@@ -56,6 +56,30 @@
   .tree-node.root::before, .tree-node.root::after { display: none; }
   .branchbtn { font-size: 11px; padding: 0 5px; color: var(--muted); line-height: 1.4; }
   .branchbtn:hover { color: var(--accent); }
+
+  .canvas { position: relative; height: 460px; overflow: auto; border: 1px solid var(--line);
+            border-radius: 8px; background-color: var(--bg);
+            background-image: radial-gradient(var(--line) 1px, transparent 1px);
+            background-size: 20px 20px; }
+  .canvas-inner { position: relative; }
+  .canvas-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  .canvas-links path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .65; }
+  .canvas-links path.temp { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .9; }
+  .node-card { position: absolute; width: 228px; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    box-shadow: 0 2px 10px #0005; cursor: grab; user-select: none; }
+  .node-card:active { cursor: grabbing; }
+  .node-card .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .node-card .card-tags { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .node-card .card-goal { font-size: 11px; color: var(--muted); margin-top: 4px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .node-card .card-actions { margin-top: 6px; display: flex; gap: 5px; flex-wrap: wrap; }
+  .node-card button { font-size: 11px; padding: 1px 6px; }
+  .node-card .rule-detail, .node-card .tree-edit { margin: 6px 0 0; font-size: 11px; }
+  .port { position: absolute; top: 20px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--panel); }
+  .port.in { left: -7px; } .port.out { right: -7px; cursor: crosshair; background: var(--warn); }
+
   .node-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .nid { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .role { font-size: 11px; color: var(--muted); }
@@ -163,7 +187,13 @@
             <button onclick="$('create-node').style.display='none';_editing=false">取消</button>
           </div>
         </div>
-        <div id="tree"></div>
+        <div class="canvas" id="tree">
+          <div class="canvas-inner" id="tree-inner">
+            <svg class="canvas-links" id="tree-links"></svg>
+            <div id="tree-cards"></div>
+          </div>
+        </div>
+        <div class="hint">拖动卡片调整位置；从卡片右侧圆点拖到另一卡片可改父节点；点「编辑」改规格/移动/删除。</div>
       </section>
       <section>
         <h2>全部目标 <span class="count" id="goals-count"></span>
@@ -223,6 +253,141 @@ async function api(path, body) {
   const r = await fetch(path, opt);
   return r.json();
 }
+
+const NODE_W = 228, COL = 290, ROW = 150;
+let _pos = {}, _flat = [], _drag = null, _link = null;
+const POS_KEY = "hytree_node_pos";
+
+function savedPos() {
+  try { return JSON.parse(localStorage.getItem(POS_KEY) || "{}"); }
+  catch (e) { return {}; }
+}
+function savePos() {
+  try { localStorage.setItem(POS_KEY, JSON.stringify(_pos)); } catch (e) {}
+}
+
+function layoutTree(tree) {
+  const saved = savedPos();
+  const out = [];
+  const walk = (nodes, parent, depth) => {
+    for (const n of nodes || []) {
+      out.push({id: n.id, node: n, parent, depth});
+      walk(n.children, n.id, depth + 1);
+    }
+  };
+  walk(tree, "", 0);
+  const counters = {};
+  _pos = {};
+  out.forEach(n => {
+    const i = counters[n.depth] = (counters[n.depth] || 0) + 1;
+    _pos[n.id] = saved[n.id] || {x: 30 + n.depth * COL, y: 24 + (i - 1) * ROW};
+  });
+  return out;
+}
+
+function portY(id) { return (_pos[id] || {y: 0}).y + 26; }
+
+function drawLinks() {
+  const svg = $("tree-links");
+  if (!svg) return;
+  let d = "";
+  _flat.forEach(n => {
+    if (!n.parent || !_pos[n.parent]) return;
+    const x1 = _pos[n.parent].x + NODE_W, y1 = portY(n.parent);
+    const x2 = _pos[n.id].x, y2 = portY(n.id);
+    d += `<path d="M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}" />`;
+  });
+  if (_link && _link.cur) {
+    const x1 = _pos[_link.from].x + NODE_W, y1 = portY(_link.from);
+    d += `<path class="temp" d="M ${x1} ${y1} C ${x1 + 70} ${y1}, ${_link.cur.x - 70} ${_link.cur.y}, ${_link.cur.x} ${_link.cur.y}" />`;
+  }
+  svg.innerHTML = d;
+}
+
+function cardHtml(n) {
+  const x = _pos[n.id] || {x: 0, y: 0};
+  const isParent = n.node.children && n.node.children.length;
+  const own = n.node.rules || [], eff = n.node.effective_rules || [];
+  const d = _ruleDetail[n.id] || {};
+  let h = `<div class="node-card" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
+  h += `<span class="port in"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
+  h += `<div class="head"><span class="nid">${esc(n.id)}</span>
+    <span class="role">${isParent ? "父" : "子"}</span>
+    ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
+    ${n.node.category ? `<span class="cat">&lt;${esc(n.node.category)}&gt;</span>` : ""}</div>`;
+  h += `<div class="card-tags">${own.length ? "规范 " + esc(aliasList(own)) : "无规范"}
+    ${(eff.filter(v => !own.includes(v)).length) ? " · 继承 " + esc(aliasList(eff.filter(v => !own.includes(v)))) : ""}</div>`;
+  const goals = n.node.goals || [];
+  if (goals.length) h += `<div class="card-goal">${esc(goals.map(g => g.intent).join("；"))}</div>`;
+  h += `<div class="card-actions">
+    <button class="ok" onclick="toggleNodeRules('${esc(n.id)}')">规范 ${(d.effective || []).length}</button>
+    <button onclick="toggleTreeEdit('${esc(n.id)}')">编辑</button></div>`;
+  if (_openDetail.has(n.id)) h += ruleDetailHtml(n.id, d);
+  if (_openTreeEdit.has(n.id)) h += treeEditHtml(n.node);
+  return h + "</div>";
+}
+
+function renderCanvas(tree) {
+  _flat = layoutTree(tree);
+  let maxX = 600, maxY = 420;
+  Object.values(_pos).forEach(p => { maxX = Math.max(maxX, p.x + NODE_W + 80);
+                                    maxY = Math.max(maxY, p.y + 190); });
+  const inner = $("tree-inner");
+  inner.style.width = maxX + "px"; inner.style.height = maxY + "px";
+  const svg = $("tree-links");
+  svg.setAttribute("width", maxX); svg.setAttribute("height", maxY);
+  svg.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
+  $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
+  drawLinks();
+}
+
+function canvasPoint(e) {
+  const box = $("tree").getBoundingClientRect();
+  return {x: e.clientX - box.left + $("tree").scrollLeft,
+          y: e.clientY - box.top + $("tree").scrollTop};
+}
+
+document.addEventListener("pointerdown", e => {
+  const port = e.target.closest(".port.out");
+  if (port) {
+    _link = {from: port.dataset.out, cur: canvasPoint(e)};
+    e.preventDefault(); e.stopPropagation(); drawLinks(); return;
+  }
+  const card = e.target.closest(".node-card");
+  if (!card || e.target.closest("button,select,input,.port")) return;
+  const id = card.dataset.id;
+  _drag = {id, sx: e.clientX, sy: e.clientY, px: _pos[id].x, py: _pos[id].y};
+  card.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+
+document.addEventListener("pointermove", e => {
+  if (_link) { _link.cur = canvasPoint(e); drawLinks(); return; }
+  if (!_drag) return;
+  const p = _pos[_drag.id];
+  p.x = Math.max(0, _drag.px + e.clientX - _drag.sx);
+  p.y = Math.max(0, _drag.py + e.clientY - _drag.sy);
+  const card = document.querySelector(`.node-card[data-id="${CSS.escape(_drag.id)}"]`);
+  if (card) { card.style.left = p.x + "px"; card.style.top = p.y + "px"; }
+  drawLinks();
+});
+
+document.addEventListener("pointerup", async e => {
+  if (_link) {
+    const from = _link.from;
+    _link = null;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const card = el && el.closest(".node-card");
+    if (card && card.dataset.id !== from) {
+      const r = await api("/api/tree/edit", {op: "move", node: from, parent: card.dataset.id});
+      $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+      $("exec-hint").textContent = r.msg || (r.ok ? "已改父节点" : "操作失败");
+      refresh();
+    } else drawLinks();
+    return;
+  }
+  if (_drag) { _drag = null; savePos(); }
+});
 
 function nodeHtml(n, root) {
   const isParent = n.children && n.children.length;
@@ -455,7 +620,7 @@ async function removeRuleDef(id) {
 }
 
 async function refresh() {
-  if (_executing || _editing) return;   // 执行/编辑期间暂停轮询，避免把未提交的 DOM 冲掉
+  if (_executing || _editing || _drag || _link) return;   // 执行/编辑/拖拽期间暂停轮询
   try {
     const [o, r, l, gs, rs] = await Promise.all([
       api("/api/overview"), api("/api/results"), api("/log"),
@@ -476,8 +641,7 @@ async function refresh() {
     $("updated").textContent = "更新于 " + new Date().toLocaleTimeString();
     $("feed-hint").textContent = `事件入队，由下一个决策步消费。待消费 ${o.pending_events} 条 · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
     $("tree-count").textContent = c.nodes;
-    $("tree").innerHTML = o.tree.length ? o.tree.map(n => nodeHtml(n, true)).join("")
-      : '<div class="empty">空树</div>';
+    renderCanvas(o.tree || []);
     $("wait-count").textContent = r.waiting.length;
     $("fail-count").textContent = r.failed.length;
     $("waiting").innerHTML = r.waiting.length ? r.waiting.map(i => itemHtml(i,"waiting")).join("")
@@ -530,7 +694,9 @@ const _openTreeEdit = new Set();
 let _nodeIds = [];
 
 async function toggleRuleEdit(nid, btn) {
-  const box = btn.closest(".tree-node");
+  const box = document.querySelector(`.node-card[data-id="${CSS.escape(nid)}"]`)
+           || btn.closest(".tree-node");
+  if (!box) return;
   const old = box.querySelector(".ruleedit");
   if (old) { old.remove(); _editing = false; return; }
   if (!_catalog.length) {
@@ -550,7 +716,8 @@ async function toggleRuleEdit(nid, btn) {
       <button onclick="cancelRuleEdit(this)">取消</button>
     </div><div class="hint">按住 Ctrl / Shift 多选；已选为高亮项。
       新实现放 workspace，用 run_command 调用已有工具通道。</div>`;
-  box.insertBefore(div, box.children[1] || null);
+  if (box.classList.contains("node-card")) box.appendChild(div);
+  else box.insertBefore(div, box.children[1] || null);
 }
 
 function cancelRuleEdit(btn) {
