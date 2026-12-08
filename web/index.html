@@ -67,6 +67,14 @@
   .canvas-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
   .canvas-links path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .65; }
   .canvas-links path.temp { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .9; }
+  .canvas-links path.hit { stroke: transparent; stroke-width: 16; pointer-events: stroke;
+                           cursor: pointer; opacity: 1; }
+  .canvas-links path.selected { stroke: var(--warn); stroke-width: 3; opacity: 1; }
+  .link-bar { margin-top: 8px; padding: 8px 10px; background: var(--bg);
+              border: 1px solid var(--accent); border-radius: 6px; font-size: 12px; }
+  .link-bar .feed { margin-top: 6px; flex-wrap: wrap; align-items: center; }
+  .link-bar select { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+                     border-radius: 6px; padding: 4px; }
   .node-card { position: absolute; width: 228px; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
     box-shadow: 0 2px 10px #0005; cursor: grab; user-select: none; }
@@ -207,7 +215,8 @@
             <div id="tree-cards"></div>
           </div>
         </div>
-        <div class="hint">拖动卡片调整位置；从卡片右侧圆点拖到另一卡片可改父节点；点「编辑」改规格/移动/删除。</div>
+        <div id="link-bar"></div>
+        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开。</div>
       </section>
       <section>
         <h2>全部目标 <span class="count" id="goals-count"></span>
@@ -270,7 +279,7 @@ async function api(path, body) {
 
 const NODE_W = 228, COL = 290, ROW = 150;
 let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
-let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null;
+let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null, _selectedLink = null;
 const POS_KEY = "hytree_node_pos", VIEW_KEY = "hytree_canvas_view";
 
 function savedPos() {
@@ -337,10 +346,15 @@ function drawLinks() {
     if (!n.parent || !_pos[n.parent]) return;
     const x1 = _pos[n.parent].x + NODE_W, y1 = portY(n.parent);
     const x2 = _pos[n.id].x, y2 = portY(n.id);
-    d += `<path d="M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}" />`;
+    const path = `M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}`;
+    const sel = _selectedLink && _selectedLink.parent === n.parent &&
+                _selectedLink.child === n.id;
+    d += `<path class="${sel ? "selected" : ""}" d="${path}" />`;
+    d += `<path class="hit" d="${path}" data-parent="${esc(n.parent)}" data-child="${esc(n.id)}" />`;
   });
   if (_link && _link.cur) {
-    const x1 = _pos[_link.from].x + NODE_W, y1 = portY(_link.from);
+    const x1 = _link.mode === "child" ? _pos[_link.from].x + NODE_W : _pos[_link.from].x;
+    const y1 = portY(_link.from);
     d += `<path class="temp" d="M ${x1} ${y1} C ${x1 + 70} ${y1}, ${_link.cur.x - 70} ${_link.cur.y}, ${_link.cur.x} ${_link.cur.y}" />`;
   }
   svg.innerHTML = d;
@@ -352,7 +366,7 @@ function cardHtml(n) {
   const own = n.node.rules || [], eff = n.node.effective_rules || [];
   const d = _ruleDetail[n.id] || {};
   let h = `<div class="node-card" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
-  h += `<span class="port in"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
+  h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
   h += `<div class="head"><span class="nid">${esc(n.id)}</span>
     <span class="role">${isParent ? "父" : "子"}</span>
     ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
@@ -382,6 +396,7 @@ function renderCanvas(tree) {
   svg.setAttribute("viewBox", `0 0 ${maxX} ${maxY}`);
   $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
   drawLinks();
+  renderLinkBar();
   applyView();
 }
 
@@ -392,9 +407,16 @@ function canvasPoint(e) {
 }
 
 document.addEventListener("pointerdown", e => {
-  const port = e.target.closest(".port.out");
-  if (port) {
-    _link = {from: port.dataset.out, cur: canvasPoint(e)};
+  const hit = e.target.closest("path.hit");
+  if (hit) {
+    selectLink(hit.dataset.parent, hit.dataset.child);
+    e.preventDefault(); return;
+  }
+  const out = e.target.closest(".port.out");
+  const inp = e.target.closest(".port.in");
+  if (out || inp) {
+    _link = {from: (out || inp).dataset.out || (out || inp).dataset.in,
+             mode: out ? "child" : "parent", cur: canvasPoint(e)};
     e.preventDefault(); e.stopPropagation(); drawLinks(); return;
   }
   const card = e.target.closest(".node-card");
@@ -428,12 +450,15 @@ document.addEventListener("pointermove", e => {
 
 document.addEventListener("pointerup", async e => {
   if (_link) {
-    const from = _link.from;
+    const {from, mode} = _link;
     _link = null;
     const el = document.elementFromPoint(e.clientX, e.clientY);
     const card = el && el.closest(".node-card");
     if (card && card.dataset.id !== from) {
-      const r = await api("/api/tree/edit", {op: "move", node: from, parent: card.dataset.id});
+      const body = mode === "child"
+        ? {op: "move", node: card.dataset.id, parent: from}   // 从父端口拉线 → 指定子节点
+        : {op: "move", node: from, parent: card.dataset.id};  // 从子端口拉线 → 指定父节点
+      const r = await api("/api/tree/edit", body);
       $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
       $("exec-hint").textContent = r.msg || (r.ok ? "已改父节点" : "操作失败");
       refresh();
@@ -558,6 +583,70 @@ async function submitCreateNode() {
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
   $("create-node").style.display = "none";
   _editing = false;
+  refresh();
+}
+
+function renderLinkBar() {
+  const bar = $("link-bar");
+  if (!_selectedLink) { bar.innerHTML = ""; bar.className = ""; return; }
+  const {parent, child} = _selectedLink;
+  const ancestors = (id) => {
+    const out = new Set([id]);
+    let cur = id;
+    while (true) {
+      const n = _flat.find(x => x.id === cur);
+      if (!n || !n.parent || out.has(n.parent)) break;
+      out.add(n.parent); cur = n.parent;
+    }
+    return out;
+  };
+  const descendants = (id) => new Set(_flat.filter(x => ancestors(x.id).has(id)).map(x => x.id));
+  const badParent = descendants(child);   // 不能把子节点的后代设为父
+  const badChild = ancestors(parent);     // 不能把父节点的祖先设为子
+  const opts = (sel, bad) => _nodeIds.filter(x => !bad.has(x)).map(x =>
+    `<option value="${esc(x)}" ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
+  bar.className = "link-bar";
+  bar.innerHTML = `<b>连线</b> 父 <b>${esc(parent)}</b> → 子 <b>${esc(child)}</b>
+    <div class="feed">
+      <span>父节点</span><select id="lb-parent">${opts(parent, badParent)}</select>
+      <span>子节点</span><select id="lb-child">${opts(child, badChild)}</select>
+      <button class="primary" onclick="applyLinkEdit()">应用</button>
+      <button class="del" onclick="breakLink()">断开</button>
+      <button onclick="_selectedLink=null;renderCanvas(_canvasTree)">取消</button>
+    </div>`;
+}
+
+function selectLink(parent, child) {
+  _selectedLink = {parent, child};
+  drawLinks(); renderLinkBar();
+}
+
+async function applyLinkEdit() {
+  if (!_selectedLink) return;
+  const np = $("lb-parent").value, nc = $("lb-child").value;
+  const {parent, child} = _selectedLink;
+  if (np === nc) { $("exec-hint").className = "hint err";
+                   $("exec-hint").textContent = "父节点与子节点不能相同"; return; }
+  if (nc !== child) {
+    await api("/api/tree/edit", {op: "detach", node: child});
+    await api("/api/tree/edit", {op: "move", node: nc, parent});
+  }
+  if (np !== parent) {
+    const target = nc !== child ? nc : child;
+    await api("/api/tree/edit", {op: "move", node: target, parent: np});
+  }
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线两端已更新";
+  refresh();
+}
+
+async function breakLink() {
+  if (!_selectedLink) return;
+  await api("/api/tree/edit", {op: "detach", node: _selectedLink.child});
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线已断开（子节点变为游离根）";
   refresh();
 }
 
