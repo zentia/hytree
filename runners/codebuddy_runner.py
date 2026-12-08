@@ -51,7 +51,14 @@ def within_root() -> bool:
 
 
 def child_env() -> dict:
-    return {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+    env = {k: v for k, v in os.environ.items()
+           if k not in STRIP_ENV and k not in ("CODEBUDDY_PROJECT_CONFIG_DIR",)}
+    # 宿主注入的 CODEBUDDY_PROJECT_DIR / CLAUDE_PROJECT_DIR 指向当前 WorkBuddy 会话
+    # 的工作区（I:/OSGame），会把无头 CLI 的项目根带偏，导致看不到 G 盘的 Tools/。
+    # 显式改指承载层设定的 cwd（G:/OSGame/Client_proj）。
+    env["CODEBUDDY_PROJECT_DIR"] = os.getcwd()
+    env["CLAUDE_PROJECT_DIR"] = os.getcwd()
+    return env
 
 
 def build_prompt(ctx: dict) -> str:
