@@ -907,7 +907,8 @@ function canvasContextMenu(e) {
   const card = e.target.closest(".node-card");
   const menu = $("canvas-menu");
   menu.innerHTML = card
-    ? `<button onclick="ctxCreate('${esc(card.dataset.id)}', ${w.x}, ${w.y})">创建「${esc(card.dataset.id)}」的子节点</button>`
+    ? `<button onclick="ctxCreate('${esc(card.dataset.id)}', ${w.x}, ${w.y})">创建「${esc(card.dataset.id)}」的子节点</button>
+       <button class="del" onclick="ctxDelete('${esc(card.dataset.id)}')">删除「${esc(card.dataset.id)}」节点</button>`
     : `<button onclick="ctxCreate('', ${w.x}, ${w.y})">新建节点（根节点）</button>`;
   menu.style.left = e.clientX + "px";
   menu.style.top = e.clientY + "px";
@@ -923,6 +924,24 @@ async function ctxCreate(parent, x, y) {
   }
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
+  refresh();
+}
+
+async function ctxDelete(nid) {
+  closeCanvasMenu();
+  const r = await api("/api/tree/edit", {op: "prune", node: nid});
+  if (r.ok) {
+    delete _pos[nid];
+    savePos();
+    _collapsed.delete(nid);
+    try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+    _openTreeEdit.delete(nid);
+    _openDetail.delete(nid);
+    if (_selectedNode === nid) closeInspector();
+  }
+  const hint = $("exec-hint");
+  hint.className = "hint " + (r.ok ? "done" : "err");
+  hint.textContent = r.msg || (r.ok ? "已删除" : "删除失败");
   refresh();
 }
 
