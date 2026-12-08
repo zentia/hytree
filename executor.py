@@ -96,6 +96,22 @@ def verify(node: Node, goal: Goal) -> tuple[bool, str] | None:
         return False, f"验收命令执行失败：{e}"
 
 
+SELF_CHECK_MARKS = ("目标未完全落地", "目标未落地", "目标未完成",
+                    "未能完全落地", "未完全实现")
+
+
+def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
+    """承载层结论级自检：不依赖模型自觉，抓结论开头自己承认没落地的措辞。
+
+    只看结论前 120 字，避开【验收】段里正常的"未验证项"表述，降低误判。
+    """
+    head = goal.result.split("\n\n[工具轨迹]\n")[0].strip()
+    hit = next((m for m in SELF_CHECK_MARKS if m in head[:120]), None)
+    if not hit:
+        return None
+    return False, f"结论自检命中「{hit}」，目标语义未落地：{head[:300]}"
+
+
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
     """父模型提供量化建议（可量化是一种抽象能力），仅为建议，非硬性指标。"""
     parent = node.parent
@@ -148,6 +164,21 @@ def execute_node(tree: Tree, node_id: str) -> dict:
             if not passed:
                 ok = False
                 store.add_lesson(gid, node_id, goal.intent, "承载层验收命令未通过", vout[:4000])
+        c = conclusion_self_check(goal)
+        if c is not None:
+            cpassed, cout = c
+            block = f"\n\n[结论自检]\n{'通过' if cpassed else '未通过'}：{cout}"
+            marker = "\n\n[工具轨迹]\n"
+            if marker in goal.result:
+                head, tail = goal.result.split(marker, 1)
+                goal.result = head + block + marker + tail
+            else:
+                goal.result += block
+            store.append_progress(gid, f"[结论自检] 未通过 → {cout[:160]}")
+            if not cpassed:
+                ok = False
+                store.add_lesson(gid, node_id, goal.intent,
+                                 "结论自检：目标语义未完全落地", cout[:4000])
         goal.status = "executed" if ok else "failed"
         parent = node.parent
         if ok and parent is not None:

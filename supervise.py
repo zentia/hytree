@@ -98,6 +98,9 @@ SYSTEM_PROMPT = (
     "应优先用 tune_rules / briefs 把教训写成规范或职责要求（例如要求改动覆盖枚举、"
     "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
     "不要视而不见，也不要在教训未消化前反复 expand 同一分支。\n"
+    "- 【已执行目标结论摘要】是承载层给出的客观事实：executed 只代表执行流程跑完，"
+    "不代表目标达成。摘要里出现「目标未完全落地」等措辞时应视为未完成事项，"
+    "可据此 tune_brief 或 plant 补齐目标；不要因为状态是 executed 就认为无需维护。\n"
     "- 【外部依据】是承载层从 iWiki 文档、企业微信文档/聊天整理、人工笔记等来源拉取的客观事实，"
     "与【工程事实】同级：判断节点归属、职责梳理、子分工命名、规范选择时可以引用并注明来源；"
     "与【工程事实】冲突时以【工程事实】为准。不要凭空编造外部文档或聊天内容。\n"
@@ -270,6 +273,23 @@ def engineering_facts(tree: Tree) -> str:
 
 
 REPAIR_FAIL_LIMIT = 3
+
+
+def conclusion_digest(tree: Tree, limit: int = 8) -> str:
+    """承载层客观事实：已执行目标的结论摘要。
+
+    executed 只代表执行流程完成，不代表目标达成；把结论正文交给监管，
+    避免"结论说没落地、状态却是 executed"这类语义失败漏网。
+    """
+    out = []
+    for node in tree.nodes.values():
+        for gid, g in node.goals.items():
+            if gid.startswith("_") or g.status != "executed" or not g.result:
+                continue
+            head = g.result.split("\n\n[工具轨迹]\n")[0].strip()
+            label = f"{g.id} @ {node.node_id}({node.data.get('_title', '')})"
+            out.append(f"- [executed] {label}：{head[:220]}")
+    return "\n".join(out[:limit]) or "（无）"
 
 
 def failure_counts(tree: Tree) -> dict[str, int]:
@@ -579,6 +599,7 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
         f"【验收失败教训】\n{lesson_txt}\n\n"
         f"【编译状态】\n{compile_status()}\n\n"
         f"【修复目标与近期尝试】\n{pending_repairs(tree)}\n\n"
+        f"【已执行目标结论摘要】\n{conclusion_digest(tree)}\n\n"
         f"{ext_seg}"
         f"【最近历史动作】（不要重复）\n{hist}\n\n"
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
