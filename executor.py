@@ -138,21 +138,26 @@ def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
     return False, f"结论自检命中「{hit}」（{kind}）：{head[:300]}"
 
 
-def adjudicate(verify_result, selfcheck) -> tuple[str, str]:
+def adjudicate(verify_result, selfcheck, goal=None) -> tuple[str, str]:
     """承载层裁决：只认可验证事实，不认模型自述。
 
-    verified   = 有正向硬判据（验收命令 exit=0）且无负向命中 → 可自动 accept
+    verified   = 有正向硬判据且无负向命中 → 可自动 accept
     unverified = 无正向判据、也无负向命中 → 仍是 executed，待人验收
     failed     = 自检命中语义失败或验收命令非零退出
+    goal 传入时走可插拔判据提供方（adjudicators.collect）；不传为兼容旧调用。
     """
-    if selfcheck is not None:
-        return "failed", "结论自检命中未落地/工具被拒措辞"
-    if verify_result is not None:
-        passed, vout = verify_result
-        if not passed:
-            return "failed", "验收命令 exit!=0"
-        return "verified", "验收命令 exit=0：" + vout.splitlines()[0][:120]
-    return "unverified", "无正向验收判据（verify_command 未配置）"
+    import adjudicators
+    ctx = {"verify_result": verify_result, "selfcheck": selfcheck,
+           "result": getattr(goal, "result", "") if goal is not None else ""}
+    if goal is None:
+        # 兼容路径：只让内置两类生效，跳过需要结论文本的提供方
+        saved = adjudicators._REGISTRY.pop("readback_evidence", None)
+        try:
+            return adjudicators.collect(goal, ctx)
+        finally:
+            if saved is not None:
+                adjudicators._REGISTRY["readback_evidence"] = saved
+    return adjudicators.collect(goal, ctx)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
@@ -223,7 +228,7 @@ def execute_node(tree: Tree, node_id: str) -> dict:
                 store.add_lesson(gid, node_id, goal.intent,
                                  "结论自检：目标语义未完全落地", cout[:4000])
         goal.status = "executed" if ok else "failed"
-        achieved, achieved_by = adjudicate(v, c)
+        achieved, achieved_by = adjudicate(v, c, goal)
         goal.achieved, goal.achieved_by = achieved, achieved_by
         if achieved == "verified" and ok and store.get_config("auto_accept_verified", "1") == "1":
             goal.status = "accepted"
