@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Callable
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
-from core import Tree
 
 DB_PATH = Path(os.environ.get("HYTREE_DB") or (Path(__file__).parent / "hytree.db"))
 LEGACY_JSON = Path(__file__).parent / "tree.json"
@@ -82,6 +81,11 @@ def _ensure_schema(conn: sqlite3.Connection):
             plugin TEXT NOT NULL DEFAULT '',
             alias  TEXT NOT NULL DEFAULT '',
             ts     TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tree_ops (
+            seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+            payload TEXT NOT NULL,
+            ts      TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS rule_changes (
             nid   TEXT PRIMARY KEY,
@@ -163,6 +167,7 @@ def _save_to_conn(conn: sqlite3.Connection, tree: Tree):
 
 
 def _load_from_conn(conn: sqlite3.Connection) -> Tree:
+    from core import Tree   # 延迟导入，避免 core → rules → store 循环
     tree = Tree()
     rows = conn.execute("SELECT node_id, layer, goals, data, model FROM nodes").fetchall()
     for nid, layer, goals_json, data_json, model in rows:
@@ -420,6 +425,37 @@ def delete_rule(rule_id: str) -> bool:
         with conn:
             cur = conn.execute("DELETE FROM rule_catalog WHERE id=?", (rule_id,))
         return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def add_tree_op(payload: dict):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT INTO tree_ops(payload, ts) VALUES (?,?)",
+                         (json.dumps(payload, ensure_ascii=False),
+                          datetime.now().isoformat()))
+    finally:
+        conn.close()
+
+
+def pending_tree_ops() -> list[tuple[int, dict]]:
+    conn = _connect()
+    try:
+        return [(seq, json.loads(blob))
+                for seq, blob in conn.execute("SELECT seq, payload FROM tree_ops ORDER BY seq")]
+    finally:
+        conn.close()
+
+
+def clear_tree_ops(seqs: list[int]):
+    if not seqs:
+        return
+    conn = _connect()
+    try:
+        with conn:
+            conn.executemany("DELETE FROM tree_ops WHERE seq=?", [(x,) for x in seqs])
     finally:
         conn.close()
 

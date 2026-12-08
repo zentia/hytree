@@ -123,6 +123,18 @@ def catalog() -> dict:
             "node_detail": detail}
 
 
+def tree_edit(op: dict) -> dict:
+    """人工修改模型树：局部 mutate 落库，并写显式记录供决策步重放。"""
+    import core
+    from decide import next_tree_id
+    if op.get("op") == "create" and not op.get("node"):
+        op = dict(op, node=next_tree_id(store.load(), "N"))
+    msg = [""]
+    store.mutate(lambda t: msg.__setitem__(0, core.apply_tree_op(t, op)))
+    store.add_tree_op(op)
+    return {"ok": True, "op": op, "msg": msg[0]}
+
+
 def define_rule(rule_id: str, fields: dict) -> dict:
     """人工定义/修改规范条目本身，落 SQLite。工具名只认已有实现。"""
     if not rule_id:
@@ -160,10 +172,11 @@ def execute(node_id: str = "") -> dict:
     with service._lock:
         tree = store.load()
         done = executor.execute_node(tree, node_id) if node_id else executor.execute_all(tree)
-        handled, rule_nids = merge_external_changes(tree, protected=set(done.keys()))
+        handled, rule_nids, op_seqs = merge_external_changes(tree, protected=set(done.keys()))
         store.save(tree)
         store.clear_deletions(handled)
         store.clear_rule_changes(rule_nids)
+        store.clear_tree_ops(op_seqs)
     return {"ok": True, "count": len(done),
             "done": {k: v[:140] for k, v in done.items()}}
 

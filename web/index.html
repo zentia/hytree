@@ -90,6 +90,11 @@
   .rule-detail { margin: 6px 0 8px 2px; padding: 8px 10px; border-left: 2px solid var(--accent);
                  background: var(--bg); border-radius: 0 6px 6px 0; }
   .rule-detail .txt { margin-top: 4px; font-size: 12px; }
+  .tree-edit { margin: 6px 0 8px 2px; padding: 8px 10px; border-left: 2px solid var(--warn);
+               background: var(--bg); border-radius: 0 6px 6px 0; }
+  .tree-edit .feed { margin-top: 6px; flex-wrap: wrap; }
+  .tree-edit select { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+                      border-radius: 6px; padding: 4px; }
   .goal { font-size: 12px; color: var(--muted); margin: 3px 0 3px 16px;
           padding-left: 8px; border-left: 1px dotted var(--line); }
   .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
@@ -146,7 +151,18 @@
   <div class="grid">
     <div>
       <section>
-        <h2>模型树 <span class="count" id="tree-count"></span></h2>
+        <h2>模型树 <span class="count" id="tree-count"></span>
+          <span class="spacer"></span>
+          <button class="primary" onclick="openCreateNode()">新建节点</button>
+        </h2>
+        <div class="rule-form" id="create-node" style="display:none">
+          <input type="text" id="cn-id" placeholder="节点 id（留空自动生成）" />
+          <select id="cn-parent" class="rsel" size="3"></select>
+          <div class="feed">
+            <button class="primary" onclick="submitCreateNode()">创建</button>
+            <button onclick="$('create-node').style.display='none';_editing=false">取消</button>
+          </div>
+        </div>
         <div id="tree"></div>
       </section>
       <section>
@@ -224,8 +240,10 @@ function nodeHtml(n, root) {
   if (inherited.length) h += `<span class="inh">继承 ${esc(aliasList(inherited))}</span>`;
   const d = _ruleDetail[n.id] || {};
   const nEff = (d.effective || []).length;
-  h += `<button class="rulebtn" onclick="toggleNodeRules('${esc(n.id)}')">规范 ${nEff} ${_openDetail.has(n.id) ? "▾" : "▸"}</button></div>`;
+  h += `<button class="rulebtn" onclick="toggleNodeRules('${esc(n.id)}')">规范 ${nEff} ${_openDetail.has(n.id) ? "▾" : "▸"}</button>`;
+  h += `<button class="rulebtn" onclick="toggleTreeEdit('${esc(n.id)}')">编辑 ${_openTreeEdit.has(n.id) ? "▾" : "▸"}</button></div>`;
   if (_openDetail.has(n.id)) h += ruleDetailHtml(n.id, d);
+  if (_openTreeEdit.has(n.id)) h += treeEditHtml(n);
   (n.goals || []).forEach(g => {
     h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;
   });
@@ -248,6 +266,66 @@ function ruleDetailHtml(nid, d) {
       <button class="rulebtn" onclick="toggleRuleEdit('${esc(nid)}',this)">改规范</button>
     </div>
   </div>`;
+}
+
+function treeEditHtml(n) {
+  const opts = _nodeIds.filter(x => x !== n.id)
+    .map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  return `<div class="tree-edit">
+    <div class="feed">
+      <span class="w">模型规格</span>
+      <select id="te-model-${esc(n.id)}">
+        <option value="" ${!n.model ? "selected" : ""}>未指派</option>
+        <option value="hy4" ${n.model === "hy4" ? "selected" : ""}>hy4</option>
+        <option value="hy4-flash" ${n.model === "hy4-flash" ? "selected" : ""}>hy4-flash</option>
+      </select>
+      <button class="primary" onclick="submitTreeEdit('${esc(n.id)}','set_model')">保存</button>
+    </div>
+    <div class="feed">
+      <span class="w">挂到父节点</span>
+      <select id="te-parent-${esc(n.id)}">
+        <option value="">（游离根）</option>${opts}
+      </select>
+      <button onclick="submitTreeEdit('${esc(n.id)}','move')">移动</button>
+      <button onclick="submitTreeEdit('${esc(n.id)}','detach')">脱离父节点</button>
+      <button class="del" onclick="submitTreeEdit('${esc(n.id)}','prune')">删除空节点</button>
+    </div>
+  </div>`;
+}
+
+function toggleTreeEdit(nid) {
+  if (_openTreeEdit.has(nid)) _openTreeEdit.delete(nid);
+  else _openTreeEdit.add(nid);
+  refresh();
+}
+
+async function submitTreeEdit(nid, op) {
+  const body = {op, node: nid};
+  if (op === "set_model") body.value = $(`te-model-${nid}`).value;
+  if (op === "move") body.parent = $(`te-parent-${nid}`).value;
+  const r = await api("/api/tree/edit", body);
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已应用" : "操作失败");
+  refresh();
+}
+
+function openCreateNode() {
+  _editing = true;
+  $("create-node").style.display = "flex";
+  $("cn-id").value = "";
+  $("cn-parent").innerHTML = `<option value="">（作为根节点）</option>` +
+    _nodeIds.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+}
+
+async function submitCreateNode() {
+  const body = {op: "create", node: $("cn-id").value.trim(),
+                parent: $("cn-parent").value};
+  const r = await api("/api/tree/edit", body);
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
+  $("create-node").style.display = "none";
+  _editing = false;
+  refresh();
 }
 
 function toggleBranch(nid) {
@@ -384,6 +462,7 @@ async function refresh() {
       api("/api/goals"), api("/api/rules")
     ]);
     prepareRules(rs, o.tree || []);
+    _nodeIds = flattenTree(o.tree || []).map(x => x.id);
     const c = o.counts, b = o.budget;
     $("c-nodes").textContent = `${c.nodes} / ${c.parents}`;
     $("c-pending").textContent = c.pending;
@@ -447,6 +526,8 @@ let _ruleCache = {};
 let _ruleDetail = {};
 const _openDetail = new Set();
 const _collapsed = new Set();
+const _openTreeEdit = new Set();
+let _nodeIds = [];
 
 async function toggleRuleEdit(nid, btn) {
   const box = btn.closest(".tree-node");

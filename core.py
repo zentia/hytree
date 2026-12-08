@@ -493,3 +493,64 @@ class Tree:
         for c in node.children:
             line += "\n" + self._render_node(c, depth + 1)
         return line
+
+
+# --- 人工修改树（不走模型裁决，由显式记录重放保证并发安全） --------------
+
+def apply_tree_op(tree: Tree, op: dict) -> str:
+    """在树对象上应用一条人工操作；返回描述（供 Web 与决策步合并共用）。"""
+    kind, nid = op.get("op", ""), op.get("node", "")
+
+    def is_ancestor(candidate, node):
+        cur = node.parent
+        while cur is not None:
+            if cur is candidate:
+                return True
+            cur = cur.parent
+        return False
+
+    if kind == "set_model":
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在"
+        n.model = op.get("value") or None
+        return f"{nid} 规格 → {n.model or '未指派'}"
+
+    if kind == "create":
+        if not nid or nid in tree.nodes:
+            return f"节点 {nid} 已存在或 id 为空"
+        parent = tree.nodes.get(op.get("parent", ""))
+        layer = op.get("layer")
+        n = Node(nid, layer=int(layer) if layer is not None else
+                 ((parent.layer + 1) if parent else 0))
+        tree.nodes[nid] = n
+        if parent:
+            n.parent = parent
+            parent.children.append(n)
+        else:
+            tree.roots.append(n)
+        return f"新建 {nid}"
+
+    if kind in ("move", "detach"):
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在"
+        parent = tree.nodes.get(op.get("parent", "")) if kind == "move" else None
+        if parent is n or (parent and is_ancestor(n, parent)):
+            return "不能挂到自身或自己的后代下"
+        if n.parent is not None and n in n.parent.children:
+            n.parent.children.remove(n)
+        if n in tree.roots:
+            tree.roots.remove(n)
+        if parent:
+            n.parent = parent
+            parent.children.append(n)
+            return f"{nid} → 挂到 {parent.node_id}"
+        n.parent = None
+        tree.roots.append(n)
+        return f"{nid} 变为游离根"
+
+    if kind == "prune":
+        return tree.prune(nid)
+
+    return f"未知操作 {kind}"

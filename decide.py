@@ -296,18 +296,25 @@ def merge_external_changes(tree: Tree, protected: set[str] | None = None):
         if nid in tree.nodes:
             tree.nodes[nid].rules = ids
             rule_nids.append(nid)
-    return list(deletions), rule_nids
+    # 人工改树用显式操作记录重放，避免被决策步的旧快照全量覆盖
+    from core import apply_tree_op
+    op_seqs = []
+    for seq, op in store.pending_tree_ops():
+        apply_tree_op(tree, op)
+        op_seqs.append(seq)
+    return list(deletions), rule_nids, op_seqs
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
     # exec 动作刚产出的状态不能被库里的旧快照回退（与 web.execute 同理）
     protected = getattr(tree, "_protected", None)
-    handled, rule_nids = merge_external_changes(tree, protected=protected)
+    handled, rule_nids, op_seqs = merge_external_changes(tree, protected=protected)
     store.save(tree)
     if protected is not None:
         del tree._protected
     store.clear_deletions(handled)        # 只清本次已合并的，避免误删竞态新增的记录
     store.clear_rule_changes(rule_nids)
+    store.clear_tree_ops(op_seqs)
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0
     calls = api_calls() - c0
