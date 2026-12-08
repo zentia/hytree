@@ -40,9 +40,9 @@ def write_result_file(node: Node, goal: Goal) -> str:
              f"- 状态：{goal.status}",
              f"- 规格：{node.model or '未指派'}",
              f"- 时间：{datetime.now().isoformat(timespec='seconds')}", ""]
-    if goal.success_criteria:
-        lines += ["## 验收建议"] + [f"- {c}" for c in goal.success_criteria] + [""]
     lines += ["## 结论", head.strip() or "（无）", ""]
+    if goal.success_criteria:
+        lines += ["## 验收建议（父模型量化建议）"] + [f"- {c}" for c in goal.success_criteria] + [""]
     if trace:
         lines += ["## 工具轨迹", "```text", trace.strip(), "```"]
     body = "\n".join(lines) + "\n"
