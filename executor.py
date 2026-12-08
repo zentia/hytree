@@ -61,7 +61,8 @@ def execute_goal(node: Node, goal: Goal, on_step=None) -> tuple[str, list[str], 
     text, allowed, plugins = rules.resolve(node)
     return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
                        rules_text=text, allowed=allowed, plugins=plugins,
-                       brief=node.brief, on_step=on_step)
+                       brief=node.brief, on_step=on_step,
+                       lessons=store.lessons_for(node.node_id))
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:

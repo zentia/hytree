@@ -71,7 +71,8 @@ def run(goal: str, model: str, scope: list[str] | None = None,
         clearer: str = "", rules_text: str = "",
         allowed: list[str] | None = None,
         plugins: list[str] | None = None,
-        brief: str = "", on_step=None) -> tuple[str, list[str], bool]:
+        brief: str = "", on_step=None,
+        lessons: list[dict] | None = None) -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
@@ -113,6 +114,18 @@ def run(goal: str, model: str, scope: list[str] | None = None,
     if clearer:
         # 父模型反哺的建议；父无强制力，采纳权在子模型
         history.append(f"父模型建议的更明确目标表述（仅供参考，采纳权在你）：{clearer}")
+    if lessons:
+        items = []
+        for i, x in enumerate(lessons, 1):
+            head = x.get("result", "").split("[工具轨迹]")[0].strip()[:300]
+            line = f"{i}. 目标「{x.get('intent', '')}」验收被拒"
+            if x.get("reason"):
+                line += f"；人工原因：{x['reason']}"
+            if head:
+                line += f"；上次结论摘要：{head}"
+            items.append(line)
+        history.append("【本节点历史验收失败教训】（必须避免重犯，落地改动要覆盖上次遗漏项）\n"
+                       + "\n".join(items))
 
     t_start = time.monotonic()
     last_sig = ""

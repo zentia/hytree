@@ -117,6 +117,15 @@ def _ensure_schema(conn: sqlite3.Connection):
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS goal_lessons (
+            gid     TEXT NOT NULL,
+            nid     TEXT NOT NULL,
+            intent  TEXT NOT NULL,
+            reason  TEXT NOT NULL,
+            result  TEXT NOT NULL,
+            ts      TEXT NOT NULL,
+            PRIMARY KEY (gid, ts)
+        );
         CREATE TABLE IF NOT EXISTS exec_progress (
             gid     TEXT PRIMARY KEY,
             nid     TEXT NOT NULL,
@@ -396,6 +405,50 @@ def clear_deletions(gids: list[str]):
     try:
         with conn:
             conn.executemany("DELETE FROM deleted_goals WHERE gid=?", [(g,) for g in gids])
+    finally:
+        conn.close()
+
+
+def add_lesson(gid: str, nid: str, intent: str, reason: str, result: str):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO goal_lessons VALUES (?,?,?,?,?,?)",
+                         (gid, nid, intent, reason, result, datetime.now().isoformat()))
+    finally:
+        conn.close()
+
+
+def lessons_for(nid: str, limit: int = 3) -> list[dict]:
+    conn = _connect()
+    try:
+        return [{"gid": g, "nid": n, "intent": i, "reason": r, "result": s, "ts": t}
+                for g, n, i, r, s, t in conn.execute(
+                    "SELECT gid,nid,intent,reason,result,ts FROM goal_lessons "
+                    "WHERE nid=? ORDER BY ts DESC LIMIT ?", (nid, limit))]
+    finally:
+        conn.close()
+
+
+def all_lessons(limit: int = 10) -> list[dict]:
+    conn = _connect()
+    try:
+        return [{"gid": g, "nid": n, "intent": i, "reason": r, "result": s, "ts": t}
+                for g, n, i, r, s, t in conn.execute(
+                    "SELECT gid,nid,intent,reason,result,ts FROM goal_lessons "
+                    "ORDER BY ts DESC LIMIT ?", (limit,))]
+    finally:
+        conn.close()
+
+
+def find_goal(gid: str) -> dict | None:
+    conn = _connect()
+    try:
+        for nid, blob in conn.execute("SELECT node_id, goals FROM nodes").fetchall():
+            goals = json.loads(blob)
+            if gid in goals:
+                return {"nid": nid, **goals[gid]}
+        return None
     finally:
         conn.close()
 

@@ -322,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/delete":
             self._send(web.delete(body.get("gid", "")))
         elif self.path == "/api/verdict":
-            r = web.verdict(body.get("gid", ""), body.get("action", ""))
+            r = web.verdict(body.get("gid", ""), body.get("action", ""),
+                            body.get("reason", ""))
             self._send(r, 200 if r.get("ok") else 400)
         elif self.path == "/api/config/set":
             self._send(web.set_config(body))

@@ -213,11 +213,19 @@ def execute(node_id: str = "") -> dict:
             "done": {k: v[:140] for k, v in done.items()}}
 
 
-def verdict(gid: str, action: str) -> dict:
-    """局部更新，不动其它节点，避免与决策步的全量 save 互相覆盖。"""
+def verdict(gid: str, action: str, reason: str = "") -> dict:
+    """局部更新，不动其它节点，避免与决策步的全量 save 互相覆盖。
+
+    reject 会清空 result，先把结论与人工填写的失败原因归档成教训，避免教训丢失。
+    """
     spec = VERDICT_FIELDS.get(action)
     if spec is None:
         return {"ok": False, "error": "unknown action"}
+    if action == "reject":
+        g = store.find_goal(gid)
+        if g and g.get("status") == "executed":
+            store.add_lesson(gid, g["nid"], g.get("intent", ""),
+                             (reason or "").strip()[:1000], (g.get("result") or "")[:4000])
     fields, expected = spec
     ok = store.update_goal(gid, expected=expected, **fields)
     return {"ok": ok, "gid": gid, "action": action}

@@ -74,6 +74,10 @@ SYSTEM_PROMPT = (
     "更深层的细分由后续扫描继续。子节点职责是否齐全【不是】expand 的前置条件。\n"
     "- merge 只用于两个游离根催生新父；absorb 把游离节点收编进已有父；"
     "rebalance 只在目标重心明显漂移时用。\n"
+    "- 【验收失败教训】是人工拒绝执行结果时沉淀的硬事实。某节点若因同类问题被拒，"
+    "应优先用 tune_rules / briefs 把教训写成规范或职责要求（例如要求改动覆盖枚举、"
+    "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
+    "不要视而不见，也不要在教训未消化前反复 expand 同一分支。\n"
     "- 【关键】子节点生成依据优先取【工程事实】：真实存在的顶层/二级目录与模块名，"
     "以及【节点代码锚点】里该路径下的子目录、文件名，是命名子分工与写职责说明的首选素材；"
     "没有对应工程项时才可依据领域常识，且只能写通用职能名，绝不编造工程里不存在的模块名。"
@@ -356,9 +360,17 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
 
     scan = render_scan(tree)
     facts = engineering_facts(tree)
+    lessons = store.all_lessons(8)
+    lesson_txt = "\n".join(
+        f"- {x['gid']} @ {x['nid']} 目标「{x['intent'][:60]}」被拒"
+        + (f"；原因：{x['reason'][:200]}" if x["reason"] else "")
+        + (f"；结论摘要：{x['result'].split('[工具轨迹]')[0].strip()[:200]}"
+           if x["result"] else "")
+        for x in lessons) or "（无）"
     user = (
         f"监管扫描 第 {tick} 步。\n【当前整树结构】\n{scan}\n\n"
         f"【工程事实（工作副本真实目录/模块名）】\n{facts}\n\n"
+        f"【验收失败教训】\n{lesson_txt}\n\n"
         f"【最近历史动作】（不要重复）\n{hist}\n\n"
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
     )
