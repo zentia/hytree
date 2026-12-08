@@ -18,6 +18,11 @@ hytree workbuddy_cli 执行后端桥接（可插拔 runner 骨架）。
   HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）；
                          默认 "--dangerously-skip-permissions"，设空字符串可关闭
   HYTREE_CB_MCP_CONFIG   --mcp-config 的 JSON 字符串；未设时回退 CODEBUDDY_MCP_CONFIG
+  HYTREE_CB_ROOT         允许的工作目录根（默认 G:/OSGame），cwd 越界直接拒绝执行
+  HYTREE_CB_ADD_DIR      --add-dir 值（默认取 HYTREE_CB_ROOT）
+
+工作边界：承载层把 cwd 设为 hytree workspace（G:\\OSGame\\Client_proj），
+runner 再校验 cwd 必须落在 HYTREE_CB_ROOT 下，默认放行权限只在这个范围内使用。
 """
 
 from __future__ import annotations
@@ -33,6 +38,16 @@ import tempfile
 # 宿主注入到 WorkBuddy 会话的开关会让独立 CLI 不读自己的登录凭据
 STRIP_ENV = ("CODEBUDDY_CREDENTIALS_IN_MEMORY", "CODEBUDDY_API_KEY_DISABLED",
              "CODEBUDDY_API_KEY_HELPER_DISABLED")
+
+
+def cb_root() -> str:
+    return os.environ.get("HYTREE_CB_ROOT", "G:/OSGame").replace("\\", "/").rstrip("/")
+
+
+def within_root() -> bool:
+    cwd = os.getcwd().replace("\\", "/").lower()
+    root = cb_root().lower()
+    return cwd == root or cwd.startswith(root + "/")
 
 
 def child_env() -> dict:
@@ -69,7 +84,13 @@ def main():
     except (ValueError, OSError) as e:
         emit(f"runner 无法解析 stdin context：{e}", [], False)
         return
+    if not within_root():
+        emit(f"runner 工作目录越界：{os.getcwd()} 不在 {cb_root()} 下，拒绝执行", [], False)
+        return
     cmd = ["codebuddy", "-p", "--output-format", "json"]
+    add_dir = os.environ.get("HYTREE_CB_ADD_DIR", cb_root()).strip()
+    if add_dir:
+        cmd += ["--add-dir", add_dir]
     model = os.environ.get("HYTREE_CB_MODEL", "").strip()
     if model:
         cmd += ["--model", model]

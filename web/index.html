@@ -1668,7 +1668,7 @@ function cfgVHint(r) {
 }
 function wbHint(r) {
   $("cfg-wbhint").textContent = r.workbuddy_cli_command
-    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认放行危险权限 --dangerously-skip-permissions"}`
+    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认放行危险权限 --dangerously-skip-permissions"}；工作边界 G:/OSGame（cwd 越界拒绝）`
     : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
 }
 // 分区保存：每个按钮只提交自己那组字段，避免清空其它配置（尤其 workspace）
