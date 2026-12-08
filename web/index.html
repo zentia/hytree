@@ -323,6 +323,13 @@
               <input type="text" id="cfg-ctimeout" style="max-width:86px" placeholder="默认 30" />
               <button onclick="saveConfig()">应用</button>
             </div>
+            <div class="hint" style="margin-top:8px">WorkBuddy 无头入口：节点规格选 workbuddy_cli 后由该命令执行。stdin 收 context JSON（intent/brief/rules_text/lessons…），stdout 需输出 {"result","trace","ok"}。留空则该规格执行时明确报「未配置」。</div>
+            <div class="feed">
+              <input type="text" id="cfg-wbcli" placeholder="例如 python C:/path/to/headless_runner.py" />
+              <input type="text" id="cfg-wbtimeout" style="max-width:86px" placeholder="超时秒" />
+              <button class="primary" onclick="saveConfig()">应用</button>
+            </div>
+            <div class="hint" id="cfg-wbhint"></div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
             <div class="feed" id="cfg-presets"></div>
           </div>
@@ -1608,6 +1615,9 @@ async function loadConfig() {
   $("cfg-verify").value = r.verify_command || "";
   $("cfg-vtimeout").value = r.verify_timeout || "300";
   $("cfg-ctimeout").value = r.command_timeout || "30";
+  $("cfg-wbcli").value = r.workbuddy_cli_command || "";
+  $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
+  wbHint(r);
   cfgHint(r);
   cfgVHint(r);
   _configPresets = r.presets || [];
@@ -1629,15 +1639,22 @@ function cfgVHint(r) {
   $("cfg-vhint").textContent = r.verify_command
     ? `已启用：${r.verify_command}（超时 ${r.verify_timeout}s）` : "未启用（留空不校验）";
 }
+function wbHint(r) {
+  $("cfg-wbhint").textContent = r.workbuddy_cli_command
+    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）`
+    : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
+}
 async function saveConfig() {
   const r = await api("/api/config/set", {
     workspace: $("cfg-workspace").value,
     verify_command: $("cfg-verify").value,
     verify_timeout: $("cfg-vtimeout").value,
-    command_timeout: $("cfg-ctimeout").value
+    command_timeout: $("cfg-ctimeout").value,
+    workbuddy_cli_command: $("cfg-wbcli").value,
+    workbuddy_cli_timeout: $("cfg-wbtimeout").value
   });
   if (!r.ok) { $("cfg-hint").textContent = r.error; return; }
-  cfgHint(r); cfgVHint(r);
+  cfgHint(r); cfgVHint(r); wbHint(r);
 }
 
 $("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });
