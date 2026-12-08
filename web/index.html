@@ -638,9 +638,10 @@ function cancelInspectorEdit() {
 async function saveInspectorEdit() {
   if (!_inspectorEdit || !_selectedNode) return;
   const value = $("ie-input").value;
-  const body = {op: _inspectorEdit.type === "title" ? "set_title" : "set_goal",
+  const kind = _inspectorEdit.type;
+  const body = {op: kind === "title" ? "set_title" : (kind === "add" ? "add_goal" : "set_goal"),
                 node: _selectedNode, value};
-  if (_inspectorEdit.type === "goal") body.gid = _inspectorEdit.gid;
+  if (kind === "goal") body.gid = _inspectorEdit.gid;
   const r = await api("/api/tree/edit", body);
   _inspectorEdit = null;
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
@@ -745,7 +746,13 @@ function renderInspector() {
       <button onclick="cancelInspectorEdit()">取消</button></div>`;
   h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
     · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
-  h += `<div class="sec"><b>目标（${(nd.goals || []).length}）</b>`;
+  h += `<div class="sec"><div class="feed"><b>目标（${(nd.goals || []).length}）</b>
+    <span class="spacer" style="flex:1"></span>
+    <button class="primary" onclick="startInspectorEdit('add','')">＋ 新增目标</button></div>`;
+  if (_inspectorEdit && _inspectorEdit.type === "add")
+    h += `<div class="feed"><input type="text" id="ie-input" value="" placeholder="输入目标内容" />
+      <button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div>`;
   h += (nd.goals || []).length ? (nd.goals || []).map(g =>
     `<div class="goal-full"><div class="feed"><div class="txt" style="flex:1">${esc(g.intent)}</div>
         <button class="primary" onclick="startInspectorEdit('goal','${esc(g.gid)}')">编辑</button></div>
@@ -754,7 +761,7 @@ function renderInspector() {
         ? `<div class="feed"><input type="text" id="ie-input" value="${esc(g.intent)}" />
            <button class="primary" onclick="saveInspectorEdit()">保存</button>
            <button onclick="cancelInspectorEdit()">取消</button></div>` : ""}</div>`).join("")
-    : '<div class="row">该节点暂无目标（可在投喂框新增）</div>';
+    : '<div class="row">该节点暂无目标，点上方「＋ 新增目标」</div>';
   h += `</div><div class="sec"><b>规范（有效 ${eff.length}）</b>`;
   h += eff.length ? eff.map(id => {
     const r = _ruleCache[id] || {};

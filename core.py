@@ -543,6 +543,23 @@ def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
         g.intent = value
         return f"{gid} 目标已更新", True
 
+    if kind == "add_goal":
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在", False
+        intent = (op.get("value") or "").strip()
+        if not intent:
+            return "目标内容不能为空", False
+        gid = (op.get("gid") or "").strip()
+        if not gid:
+            used = {int(g[1:]) for nd in tree.nodes.values() for g in nd.goals
+                    if g.startswith("g") and g[1:].isdigit()}
+            gid = f"g{max(used, default=-1) + 1}"
+        if gid in n.goals or any(gid in nd.goals for nd in tree.nodes.values()):
+            return f"目标 {gid} 已存在", False
+        n.goals[gid] = Goal(id=gid, intent=intent, origin="requester", status="pending")
+        return f"{nid} 新增目标 {gid}", True
+
     if kind == "create":
         if not nid or nid in tree.nodes:
             return f"节点 {nid} 已存在或 id 为空", False
