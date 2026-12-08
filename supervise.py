@@ -19,13 +19,14 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import subprocess
 import time
 from pathlib import Path
 from datetime import datetime
 
 from core import Tree
 from hunyuan import api_calls, HunyuanClient
-from protocol import Node
+from protocol import Goal, Node
 import store
 import rules
 import tools
@@ -54,6 +55,7 @@ SYSTEM_PROMPT = (
     '{"action":"tune_rules","node":"子节点"}\n'
     '{"action":"tune_brief","node":"节点","brief":"润色后的职责说明"}\n'
     '{"action":"briefs","items":[{"node":"节点","brief":"职责说明"},...]}\n'
+    '{"action":"plant","node":"叶子节点","intent":"修复目标描述"}\n'
     '{"action":"prune","node":"空节点"}\n'
     '{"action":"idle"}\n'
     "\n【约束】\n"
@@ -74,6 +76,11 @@ SYSTEM_PROMPT = (
     "更深层的细分由后续扫描继续。子节点职责是否齐全【不是】expand 的前置条件。\n"
     "- merge 只用于两个游离根催生新父；absorb 把游离节点收编进已有父；"
     "rebalance 只在目标重心明显漂移时用。\n"
+    "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
+    "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
+    "匹配【工程事实】的节点代码锚点或已有节点职责来选节点；intent 要写清错误码、文件、行号"
+    "与修复要求，并明确要求改完重新编译验证。监管自己不改代码（没有工具），由执行模型执行该目标；"
+    "已有同类 pending 修复目标时不要重复 plant。FAIL 未派发修复目标前不要选 idle、不要 expand。\n"
     "- 【验收失败教训】是人工拒绝执行结果时沉淀的硬事实。某节点若因同类问题被拒，"
     "应优先用 tune_rules / briefs 把教训写成规范或职责要求（例如要求改动覆盖枚举、"
     "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
@@ -86,6 +93,7 @@ SYSTEM_PROMPT = (
     "已有职责的节点绝对不要放进 items。每段 brief 必须紧扣该节点标题的含义，"
     "写清工作范围与交付物，不得改成与标题无关的内容。\n"
     "- 【优先做最需维护的一步】按此顺序判断：\n"
+    "  0) 【编译状态】FAIL 且尚未派发修复目标 → plant（最高优先级）；\n"
     "  1) 有游离节点 → 先归类（merge/absorb）；\n"
     "  2) briefs（补职责）与 expand（补子分工）是两条并行的维护线，必须【交替推进】："
     "若最近动作里有 briefs 则本轮优先 expand，若最近动作里有 expand 或还没有任何动作"
@@ -105,6 +113,36 @@ def supervisor_client(**kwargs) -> HunyuanClient:
 _FACT_SKIP = {".svn", ".git", "Library", "Temp", "obj", "Logs", "Build", "Builds",
               ".vs", ".idea", "UserSettings", "MemoryCaptures", "__Deprecated"}
 _FACT_CACHE = {"root": "", "ts": 0.0, "text": ""}
+_CHECK_CACHE = {"ts": 0.0, "text": ""}
+
+
+def compile_status() -> str:
+    """承载层周期性跑编译检查，把客观编译状态交给监管模型（不依赖模型自觉）。"""
+    cmd = (store.get_config("compile_check_command", "").strip()
+           or store.get_config("verify_command", "").strip())
+    if not cmd:
+        return "（未配置编译检查命令）"
+    try:
+        ttl = float(store.get_config("compile_check_interval", "600") or 600)
+        timeout = float(store.get_config("verify_timeout", "300") or 300)
+    except ValueError:
+        ttl, timeout = 600.0, 300.0
+    now = time.time()
+    if _CHECK_CACHE["text"] and now - _CHECK_CACHE["ts"] < ttl:
+        return _CHECK_CACHE["text"] + "\n（缓存结果，未重新编译）"
+    try:
+        p = subprocess.run(cmd.replace("{workspace}", str(tools.workspace())),
+                           shell=True, cwd=str(tools.workspace()),
+                           capture_output=True, text=True, timeout=timeout)
+        out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
+        text = ("[PASS] 编译检查通过" if p.returncode == 0 else "[FAIL] 编译检查失败")
+        text += f"（exit={p.returncode}）\n" + out[:6000]
+    except subprocess.TimeoutExpired:
+        text = "[FAIL] 编译检查超时"
+    except OSError as e:
+        text = f"[FAIL] 编译检查无法执行：{e}"
+    _CHECK_CACHE.update(ts=now, text=text)
+    return text
 
 
 def _subdirs(p: Path, limit: int = 40) -> list[str]:
@@ -318,6 +356,25 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
             done.append(nid)
         return f"监管：批量补职责 {len(done)} 个 {done}（跳过已有职责 {skipped}，无效 {bad}）"
 
+    if kind == "plant":
+        from decide import next_tree_id
+        nid, intent = action.get("node", ""), (action.get("intent") or "").strip()
+        if not intent:
+            return "plant 无效：intent 为空"
+        node = tree.nodes.get(nid)
+        if node is None:
+            return f"plant 无效：{nid} 不存在"
+        if node.children:
+            return f"plant 拒绝：{nid} 是父节点，修复目标必须挂在叶子节点"
+        for g in node.goals.values():
+            if g.id.startswith("_") or g.status != "pending":
+                continue
+            if g.intent == intent or (len(intent) >= 20 and intent[:20] in g.intent):
+                return f"plant 跳过：{nid} 已有同类待办目标 {g.id}"
+        gid = next_tree_id(tree, "g")
+        tree.plant_goal(Goal(id=gid, intent=intent, origin="supervisor"), node_id=nid)
+        return f"监管：{nid} 派发修复目标 {gid}（{intent[:60]}）"
+
     if kind == "tune_brief":
         nid, brief = action.get("node"), (action.get("brief") or "").strip()
         if nid not in tree.nodes:
@@ -371,6 +428,7 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
         f"监管扫描 第 {tick} 步。\n【当前整树结构】\n{scan}\n\n"
         f"【工程事实（工作副本真实目录/模块名）】\n{facts}\n\n"
         f"【验收失败教训】\n{lesson_txt}\n\n"
+        f"【编译状态】\n{compile_status()}\n\n"
         f"【最近历史动作】（不要重复）\n{hist}\n\n"
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
     )
