@@ -27,6 +27,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def build_prompt(ctx: dict) -> str:
@@ -65,8 +66,13 @@ def main():
         cmd += ["--model", model]
     mcp = (os.environ.get("HYTREE_CB_MCP_CONFIG")
            or os.environ.get("CODEBUDDY_MCP_CONFIG", "")).strip()
+    mcp_path = ""
     if mcp.startswith("{"):
-        cmd += ["--mcp-config", mcp]
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
+                                        encoding="utf-8") as f:
+            f.write(mcp)
+            mcp_path = f.name
+        cmd += ["--mcp-config", mcp_path]
     extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "").strip()
     if extra:
         cmd += shlex.split(extra)
@@ -82,17 +88,24 @@ def main():
              [], False)
         return
     cmd[0] = exe
-    cmd.append(build_prompt(ctx))
+    # prompt 走 stdin，避免 Windows 命令行 8191 字符上限与引号转义问题
     try:
         timeout = float(os.environ.get("HYTREE_CB_TIMEOUT", "900"))
         p = subprocess.run(subprocess.list2cmdline(cmd), shell=True,
-                           capture_output=True, text=True, timeout=timeout)
+                           input=build_prompt(ctx), capture_output=True,
+                           text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
         return
     except OSError as e:
         emit(f"codebuddy 无头执行启动失败：{e}", [], False)
         return
+    finally:
+        if mcp_path:
+            try:
+                os.unlink(mcp_path)
+            except OSError:
+                pass
     out = (p.stdout or "").strip()
     err = (p.stderr or "").strip()
     if "Authentication required" in out or "Authentication required" in err:
