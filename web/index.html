@@ -167,7 +167,8 @@
           <button class="primary" onclick="openRuleForm(null)">新增规范</button>
         </h2>
         <div class="rule-form" id="rule-form" style="display:none">
-          <input type="text" id="rf-id" placeholder="规范 id" />
+          <input type="text" id="rf-id" placeholder="规范 id（英文引用键）" />
+          <input type="text" id="rf-alias" placeholder="中文别名（便于阅读）" />
           <div class="feed">
             <input type="text" id="rf-weight" placeholder="权重 0~1" style="max-width:110px" />
             <select multiple id="rf-tools" class="rsel" size="4"></select>
@@ -206,10 +207,10 @@ function nodeHtml(n, root) {
   if (!isParent && n.model) h += `<span class="spec">${esc(n.model)}</span>`;
   if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
   const own = n.rules || [], eff = n.effective_rules || [];
-  if (own.length) h += `<span class="caps">规范 ${esc(own.join(" · "))}</span>`;
+  if (own.length) h += `<span class="caps">规范 ${esc(aliasList(own))}</span>`;
   else h += `<span class="inh">无规范</span>`;
   const inherited = eff.filter(x => !own.includes(x));
-  if (inherited.length) h += `<span class="inh">继承 ${esc(inherited.join(" · "))}</span>`;
+  if (inherited.length) h += `<span class="inh">继承 ${esc(aliasList(inherited))}</span>`;
   const d = _ruleDetail[n.id] || {};
   const nEff = (d.effective || []).length;
   h += `<button class="rulebtn" onclick="toggleNodeRules('${esc(n.id)}')">规范 ${nEff} ${_openDetail.has(n.id) ? "▾" : "▸"}</button></div>`;
@@ -223,11 +224,11 @@ function nodeHtml(n, root) {
 
 function ruleDetailHtml(nid, d) {
   return `<div class="rule-detail">
-    <div class="tags"><b>自身</b>：${esc((d.own || []).join(", ") || "—")}
+    <div class="tags"><b>自身</b>：${esc((d.own || []).length ? aliasList(d.own) : "—")}
       ${d.parent ? ` · 父节点 ${esc(d.parent)}` : ""}</div>
-    <div class="tags"><b>继承</b>：${esc((d.inherited || []).join(", ") || "—")}</div>
+    <div class="tags"><b>继承</b>：${esc((d.inherited || []).length ? aliasList(d.inherited) : "—")}</div>
     <div class="txt"><b>有效（按权重）</b>：${esc((d.effective || []).length
-      ? d.effective.map(x => `${x}(w=${d.weights[x]})`).join("  ") : "—")}</div>
+      ? d.effective.map(x => `${aliasOf(x)}(w=${d.weights[x]})`).join("  ") : "—")}</div>
     <div class="tags"><b>开启工具</b>：${esc((d.tools || []).join(", ") || "—")}
       ${(d.plugins || []).length ? ` · <b>插件</b>：${esc(d.plugins.join(", "))}` : ""}
       ${d.openAll ? "（无规范时放开全部）" : ""}</div>
@@ -256,6 +257,9 @@ function itemHtml(it, kind) {
       <div class="preview">${esc(it.preview)}</div></div>
       <div class="actions">${btns}</div></div></li>`;
 }
+
+const aliasOf = id => (_ruleCache[id] && _ruleCache[id].alias) || id;
+const aliasList = ids => (ids || []).map(aliasOf).join(" · ");
 
 function flattenTree(nodes, parent = "") {
   const out = [];
@@ -293,7 +297,8 @@ function renderRuleList(rs) {
   $("rules-count").textContent = list.length;
   $("rule-list").innerHTML = list.length ? list.map(x =>
     `<div class="rule-item"><div class="top">
-       <span class="rid">${esc(x.id)}</span><span class="w">w=${esc(x.weight)}</span>
+       <span class="rid">${esc(x.alias || x.id)}</span>
+       <span class="w">${esc(x.id)}</span><span class="w">w=${esc(x.weight)}</span>
        <span class="spacer" style="flex:1"></span>
        <button onclick="openRuleFormById('${esc(x.id)}')">编辑</button>
        <button class="del" onclick="removeRuleDef('${esc(x.id)}')">删除</button>
@@ -314,6 +319,7 @@ function openRuleForm(x) {
   $("rule-form").style.display = "flex";
   $("rf-id").value = x ? x.id : "";
   $("rf-id").disabled = !!x;
+  $("rf-alias").value = x ? (x.alias || "") : "";
   $("rf-weight").value = x ? x.weight : "0.5";
   $("rf-text").value = x ? x.text : "";
   $("rf-hint").value = x ? (x.hint || "") : "";
@@ -334,7 +340,7 @@ async function saveRuleDef() {
   const id = $("rf-id").value.trim();
   if (!id) return;
   const body = {
-    id, weight: parseFloat($("rf-weight").value) || 0.5,
+    id, alias: $("rf-alias").value.trim(), weight: parseFloat($("rf-weight").value) || 0.5,
     text: $("rf-text").value.trim(), hint: $("rf-hint").value.trim(),
     tools: [...$("rf-tools").selectedOptions].map(o => o.value),
     plugin: $("rf-plugin").value.trim()
@@ -437,7 +443,7 @@ async function toggleRuleEdit(nid, btn) {
   const div = document.createElement("div");
   div.className = "ruleedit";
   const opts = _catalog.map(r =>
-    `<option value="${esc(r.id)}" ${ids.includes(r.id) ? "selected" : ""}>${esc(r.id)} (w=${esc(r.weight)})</option>`).join("");
+    `<option value="${esc(r.id)}" ${ids.includes(r.id) ? "selected" : ""}>${esc(r.alias || r.id)} · ${esc(r.id)} (w=${esc(r.weight)})</option>`).join("");
   div.innerHTML = `<select multiple class="rsel" size="${Math.min(Math.max(_catalog.length, 3), 8)}">${opts}</select>
     <div class="feed" style="margin-top:6px">
       <button class="primary" onclick="saveRules('${esc(nid)}',this)">保存</button>

@@ -80,6 +80,7 @@ def _ensure_schema(conn: sqlite3.Connection):
             hint   TEXT NOT NULL DEFAULT '',
             tools  TEXT NOT NULL DEFAULT '[]',
             plugin TEXT NOT NULL DEFAULT '',
+            alias  TEXT NOT NULL DEFAULT '',
             ts     TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS rule_changes (
@@ -109,6 +110,9 @@ def _ensure_schema(conn: sqlite3.Connection):
             prompt_len INTEGER DEFAULT 0
         );
     """)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(rule_catalog)")}
+    if "alias" not in cols:
+        conn.execute("ALTER TABLE rule_catalog ADD COLUMN alias TEXT NOT NULL DEFAULT ''")
     # 兼容已有库：缺 model 列时补上
     cols = {r[1] for r in conn.execute("PRAGMA table_info(nodes)")}
     if "model" not in cols:
@@ -384,10 +388,11 @@ def load_rule_catalog() -> dict:
     """规范目录以 SQLite 为唯一真值源。"""
     conn = _connect()
     try:
-        rows = conn.execute("SELECT id, weight, text, hint, tools, plugin FROM rule_catalog").fetchall()
+        rows = conn.execute(
+            "SELECT id, weight, text, hint, tools, plugin, alias FROM rule_catalog").fetchall()
         return {i: {"weight": w, "text": t, "hint": h,
-                    "tools": json.loads(tools), "plugin": p}
-                for i, w, t, h, tools, p in rows}
+                    "tools": json.loads(tools), "plugin": p, "alias": a}
+                for i, w, t, h, tools, p, a in rows}
     finally:
         conn.close()
 
@@ -397,10 +402,13 @@ def upsert_rule(rule_id: str, fields: dict) -> bool:
     try:
         with conn:
             conn.execute(
-                "INSERT OR REPLACE INTO rule_catalog VALUES (?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO rule_catalog "
+                "(id, weight, text, hint, tools, plugin, alias, ts) "
+                "VALUES (?,?,?,?,?,?,?,?)",
                 (rule_id, float(fields.get("weight", 0.5)), fields.get("text", ""),
                  fields.get("hint", ""), json.dumps(fields.get("tools", []), ensure_ascii=False),
-                 fields.get("plugin", ""), datetime.now().isoformat()))
+                 fields.get("plugin", ""), fields.get("alias", ""),
+                 datetime.now().isoformat()))
         return True
     finally:
         conn.close()

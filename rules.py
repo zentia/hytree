@@ -21,60 +21,72 @@ import tools
 SEED_RULES = {
     # --- 纯约束型 ---
     "evidence_only": {
+        "alias": "证据优先",
         "weight": 0.9,
         "text": "结论必须基于工具实际返回值，不得编造；信息不足时明确写出未覆盖的部分。",
     },
     "no_destructive": {
+        "alias": "禁止破坏性操作",
         "weight": 1.0,
         "text": "禁止执行删除、格式化、覆盖系统文件或修改版本库历史等破坏性命令。",
     },
     "concise": {
+        "alias": "结论简洁",
         "weight": 0.4,
         "text": "结论简洁，先给结论再给依据，不写过程复述。",
     },
     "cite_paths": {
+        "alias": "标注路径出处",
         "weight": 0.6,
         "text": "引用文件时给出完整路径与行号或命令出处。",
     },
     "inherit_parent": {
+        "alias": "父规范优先",
         "weight": 0.8,
         "text": "父节点的规范优先于本节点的判断；冲突时以父为准。",
     },
     # --- 连接器 / 插件型（规范开启工具通道） ---
     "connect_fs": {
+        "alias": "本地文件通道",
         "weight": 0.5,
         "text": "允许通过本地文件通道取证与落地产物。",
         "tools": ["list_files", "read_file", "write_file"],
     },
     "connect_shell": {
+        "alias": "本地命令通道",
         "weight": 0.5,
         "text": "允许通过本地命令通道取证；遵守命令超时与单次范围限制。",
         "tools": ["run_command"],
     },
     "connect_web": {
+        "alias": "只读网页通道",
         "weight": 0.5,
         "text": "允许只读 HTTP GET 取证，需注明来源。",
         "tools": ["http_get"],
     },
     "connect_agent": {
+        "alias": "子agent通道",
         "weight": 0.5,
         "text": "允许把独立子需求派发给子 agent 并综合其结论。",
         "tools": ["delegate"],
     },
     # --- 技能型（规范带操作提示） ---
     "skill_vcs_trace": {
+        "alias": "版本提交追溯",
         "weight": 0.7,
         "text": "以版本库提交记录为主要证据。",
         "hint": "用 svn log/diff/info 定位改动，基于提交内容给结论。",
         "tools": ["run_command", "read_file"],
     },
     "skill_code_search": {
+        "alias": "本地源码检索",
         "weight": 0.7,
         "text": "以本地源码检索为主要证据。",
         "hint": "优先用 findstr/dir 定位文件再读取片段，避免整仓扫描。",
         "tools": ["list_files", "read_file", "run_command"],
     },
     "skill_web_research": {
+        "alias": "网页资料取证",
         "weight": 0.6,
         "text": "以网页资料为主要证据并注明来源。",
         "hint": "只读 GET 取证，不要编造未取到的内容。",
@@ -89,6 +101,13 @@ def catalog() -> dict:
     """规范目录以 SQLite 为唯一真值源；空表时用内置种子回填一次。"""
     data = store.load_rule_catalog()
     if data:
+        # 旧库升级后别名可能为空，用种子回填一次
+        changed = False
+        for k, v in SEED_RULES.items():
+            if k in data and not data[k].get("alias") and v.get("alias"):
+                data[k]["alias"] = v["alias"]
+                store.upsert_rule(k, data[k])
+                changed = True
         return data
     for k, v in SEED_RULES.items():
         store.upsert_rule(k, v)
@@ -99,7 +118,7 @@ def describe() -> str:
     """给父模型看的规范目录（短，避免 assign 的 prompt 膨胀）。"""
     cat = catalog()
     return "可选规范（按权重）：" + ", ".join(
-        f"{k}(w={v['weight']})" for k, v in sorted(cat.items(),
+        f"{k}({v.get('alias') or k}, w={v['weight']})" for k, v in sorted(cat.items(),
                                                    key=lambda x: -x[1]["weight"]))
 
 

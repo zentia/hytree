@@ -120,7 +120,9 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | 技能 | `hint` | 可选的操作提示 |
 | 连接器 / 插件 | `tools` / `plugin` | 已有工具名的引用 / workspace 内脚本钩子 |
 
-**规范目录以 SQLite `rule_catalog` 表为唯一真值源**：`rules.catalog()` 读库，空表时用 `rules.SEED_RULES` 回填一次；之后人工增删改直接落库，`rules.py` 不再持有运行时目录。条目字段就是上面五个面向。人工定义/修改：`POST /api/rules/define {"id":...,"weight":...,"text":...,"hint":...,"tools":[...],"plugin":...}`、REPL `rd <id> <权重> <约束文本>` / `rdel <id>`、CLI `agent.py ruledef` / `ruledel`。
+**中文别名**：每条规范有 `alias` 字段（中文别名），`id` 仍是唯一引用键。Web 的规范目录、下拉选项、树节点标签与展开面板都优先显示中文别名，id 以小字或副标题保留；`rules.describe()` 给父模型的目录、REPL `rl`、CLI `rules` 也带别名。旧库升级时 `store._ensure_schema` 自动 `ALTER TABLE` 加列，`rules.catalog()` 用种子回填一次。
+
+**规范目录以 SQLite `rule_catalog` 表为唯一真值源**：`rules.catalog()` 读库，空表时用 `rules.SEED_RULES` 回填一次；之后人工增删改直接落库，`rules.py` 不再持有运行时目录。条目字段就是上面五个面向。人工定义/修改：`POST /api/rules/define {"id":...,"alias":...,"weight":...,"text":...,"hint":...,"tools":[...],"plugin":...}`、REPL `rd <id> <权重> <约束文本>` / `rdel <id>`、CLI `agent.py ruledef` / `ruledel`。
 
 **每个节点（含父节点）都有自己的规范**：`Node.rules` 存 `data["_rules"]`，不新增表列。**子节点的规范要考虑父节点的规范**，由两层保证：
 

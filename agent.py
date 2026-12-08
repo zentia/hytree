@@ -207,7 +207,7 @@ def main():
         import web, rules
         if len(args) == 1:
             for k, v in sorted(rules.RULES.items(), key=lambda x: -x[1]["weight"]):
-                print(f"  {k} (w={v['weight']}) {v['text'][:56]}")
+                print(f"  {k} [{v.get('alias') or k}] (w={v['weight']}) {v['text'][:56]}")
             for nid, ids in web.catalog()["nodes"].items():
                 print(f"  {nid}: {ids}")
         elif len(args) >= 2:

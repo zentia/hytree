@@ -172,7 +172,7 @@ def cmd_rules(arg: str):
     if not parts:
         print("规范目录（按权重）：")
         for k, v in sorted(rules.RULES.items(), key=lambda x: -x[1]["weight"]):
-            print(f"  {k} (w={v['weight']}) {v['text'][:56]}")
+            print(f"  {k} [{v.get('alias') or k}] (w={v['weight']}) {v['text'][:56]}")
         print("节点规范：")
         for nid, ids in web.catalog()["nodes"].items():
             print(f"  {nid}: {ids}")
@@ -197,7 +197,8 @@ def cmd_define_rule(arg: str):
               "text": seg[0].strip(),
               "hint": seg[1].strip() if len(seg) > 1 else "",
               "tools": [x.strip() for x in seg[2].split(",") if x.strip()] if len(seg) > 2 else [],
-              "plugin": seg[3].strip() if len(seg) > 3 else ""}
+              "plugin": seg[3].strip() if len(seg) > 3 else "",
+              "alias": seg[4].strip() if len(seg) > 4 else ""}
     r = web.define_rule(rid, fields)
     print(f"规范 {rid} 已写入 SQLite: {r['rule']}" if r["ok"] else "定义失败",
           f"（无效工具名 {r['invalid_tools']} 已丢弃）" if r.get("invalid_tools") else "")

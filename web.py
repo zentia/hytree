@@ -131,7 +131,7 @@ def define_rule(rule_id: str, fields: dict) -> dict:
     ok_tools, bad_tools = rules.filter_tools(fields.get("tools", []))
     body = {"weight": fields.get("weight", 0.5), "text": fields.get("text", ""),
             "hint": fields.get("hint", ""), "tools": ok_tools,
-            "plugin": fields.get("plugin", "")}
+            "plugin": fields.get("plugin", ""), "alias": fields.get("alias", "")}
     store.upsert_rule(rule_id, body)
     return {"ok": True, "id": rule_id, "rule": body, "invalid_tools": bad_tools}
 
