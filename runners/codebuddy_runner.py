@@ -16,6 +16,7 @@ hytree workbuddy_cli 执行后端桥接（可插拔 runner 骨架）。
   HYTREE_CB_MODEL        codebuddy --model 参数
   HYTREE_CB_TIMEOUT      子进程超时秒（默认 900）
   HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）
+  HYTREE_CB_MCP_CONFIG   --mcp-config 的 JSON 字符串；未设时回退 CODEBUDDY_MCP_CONFIG
 """
 
 from __future__ import annotations
@@ -62,6 +63,10 @@ def main():
     model = os.environ.get("HYTREE_CB_MODEL", "").strip()
     if model:
         cmd += ["--model", model]
+    mcp = (os.environ.get("HYTREE_CB_MCP_CONFIG")
+           or os.environ.get("CODEBUDDY_MCP_CONFIG", "")).strip()
+    if mcp.startswith("{"):
+        cmd += ["--mcp-config", mcp]
     extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "").strip()
     if extra:
         cmd += shlex.split(extra)
