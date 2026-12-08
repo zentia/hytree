@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import backends  # noqa: E402
 import store  # noqa: E402
+from codebuddy_runner import child_env  # noqa: E402
 
 RUNNER = Path(__file__).resolve().parent / "codebuddy_runner.py"
 COMMAND = f"C:/Python314/python.exe {RUNNER.as_posix()}"
@@ -30,7 +31,8 @@ def probe() -> str:
     try:
         p = subprocess.run(["codebuddy", "-p", "--model", "echo",
                             "--output-format", "json", "ping"],
-                           capture_output=True, text=True, timeout=60, shell=True)
+                           capture_output=True, text=True, timeout=60,
+                           shell=True, env=child_env())
         return (p.stdout or "") + (p.stderr or "")
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"探测失败：{e}"

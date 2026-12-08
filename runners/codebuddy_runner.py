@@ -29,6 +29,14 @@ import subprocess
 import sys
 import tempfile
 
+# 宿主注入到 WorkBuddy 会话的开关会让独立 CLI 不读自己的登录凭据
+STRIP_ENV = ("CODEBUDDY_CREDENTIALS_IN_MEMORY", "CODEBUDDY_API_KEY_DISABLED",
+             "CODEBUDDY_API_KEY_HELPER_DISABLED")
+
+
+def child_env() -> dict:
+    return {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+
 
 def build_prompt(ctx: dict) -> str:
     parts = [f"目标：{ctx.get('intent', '')}"]
@@ -93,7 +101,7 @@ def main():
         timeout = float(os.environ.get("HYTREE_CB_TIMEOUT", "900"))
         p = subprocess.run(subprocess.list2cmdline(cmd), shell=True,
                            input=build_prompt(ctx), capture_output=True,
-                           text=True, timeout=timeout)
+                           text=True, timeout=timeout, env=child_env())
     except subprocess.TimeoutExpired:
         emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
         return
@@ -112,13 +120,21 @@ def main():
         emit("codebuddy 未登录：请先在终端执行 /login，再启用 workbuddy_cli 后端", [], False)
         return
     text = out
+    failed = False
     try:
         data = json.loads(out)
         if isinstance(data, dict):
             text = str(data.get("result") or data.get("content") or data.get("text") or out)
+        elif isinstance(data, list):
+            for m in data:
+                if not isinstance(m, dict):
+                    continue
+                if m.get("type") == "result":
+                    text = str(m.get("result") or text)
+                    failed = bool(m.get("is_error"))
     except (ValueError, TypeError):
         pass
-    ok = p.returncode == 0 and bool(text)
+    ok = p.returncode == 0 and bool(text) and not failed
     emit(text or (err or "codebuddy 无输出"), ["[runner] codebuddy -p 完成"], ok)
 
 
