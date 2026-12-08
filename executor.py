@@ -96,20 +96,33 @@ def verify(node: Node, goal: Goal) -> tuple[bool, str] | None:
         return False, f"验收命令执行失败：{e}"
 
 
-SELF_CHECK_MARKS = ("目标未完全落地", "目标未落地", "目标未完成",
-                    "未能完全落地", "未完全实现")
+# 两类语义失败：结论自己承认没落地 / 工具通道被权限或宿主拒绝
+SELF_CHECK_MARKS = (
+    "目标未完全落地", "目标未落地", "目标未完成", "未能完全落地", "未完全实现",
+    "无法在本轮完成", "未能完成任何实际落地", "未实际落地",
+)
+SELF_CHECK_REJECT_MARKS = (
+    "工具调用均被宿主拒绝", "工具调用被拒绝", "工具调用被权限拒绝",
+    "permission prompts are not available", "this tool requires approval",
+)
 
 
 def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
-    """承载层结论级自检：不依赖模型自觉，抓结论开头自己承认没落地的措辞。
+    """承载层结论级自检：不依赖模型自觉，抓结论开头自己承认没落地或工具被拒的措辞。
 
     只看结论前 120 字，避开【验收】段里正常的"未验证项"表述，降低误判。
     """
     head = goal.result.split("\n\n[工具轨迹]\n")[0].strip()
-    hit = next((m for m in SELF_CHECK_MARKS if m in head[:120]), None)
-    if not hit:
+    probe = head[:120]
+    # 先查更具体的"工具被拒"，避免被同段里泛化的"无法完成"抢先命中
+    hit = next((m for m in SELF_CHECK_REJECT_MARKS if m in probe), None)
+    kind = "工具通道被拒绝"
+    if hit is None:
+        hit = next((m for m in SELF_CHECK_MARKS if m in probe), None)
+        kind = "目标语义未落地"
+    if hit is None:
         return None
-    return False, f"结论自检命中「{hit}」，目标语义未落地：{head[:300]}"
+    return False, f"结论自检命中「{hit}」（{kind}）：{head[:300]}"
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
