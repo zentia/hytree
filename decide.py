@@ -57,6 +57,7 @@ SYSTEM_PROMPT = (
     "- refine 用于存在反哺建议、需子模型自行决定是否采纳时。\n"
     "- exec 用于存在 pending 目标、需要真正执行时。\n"
     "- prune 只用于【没有任何具体目标】的空节点（父节点仅含归类目标也算空）；"
+    "标有 [人工] 的节点由人工搭建，绝对不可 prune；"
     "父节点被清理时子节点变为游离根节点，后续仍由你决定归类。绝不对仍有目标的节点执行 prune。\n"
     "- plant 极少使用，只能挂子/叶子节点，父节点不承接执行目标；"
     "不得派生与已有目标语义重复或仅换措辞的需求，信息不足时应在已有目标内补充，"
@@ -92,6 +93,8 @@ def render_state(tree: Tree) -> str:
 def _render(lines: list[str], node, depth: int):
     pad = "  " * depth
     role = "父" if node.layer > 0 else "子"
+    if node.data.get("_manual"):
+        role += "[人工]"
     goals = []
     for g in node.goals.values():
         if g.id.startswith("_"):

@@ -18,6 +18,7 @@ def tree_payload(tree) -> list[dict]:
             "id": node.node_id, "layer": node.layer, "depth": depth,
             "model": node.model,
             "title": node.data.get("_title", ""),
+            "manual": bool(node.data.get("_manual")),
             "rules": node.rules,
             "effective_rules": [x["id"] for x in rules.effective(node)],
             "category": abs_.category if abs_ else "",

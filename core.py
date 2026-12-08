@@ -461,15 +461,17 @@ class Tree:
         self.decide_models(new_parent)
         return True
 
-    def prune(self, node_id: str) -> str:
+    def prune(self, node_id: str, force: bool = False) -> str:
         """清理空节点（没有任何具体目标的节点）。
 
-        父节点被清理时，子节点按"断裂可存活"变为游离根节点，
-        后续由模型自主决定 absorb / merge 归类，不由代码指定去向。
+        人工创建/标记的节点（data["_manual"]）受保护，自主决策的 prune 不能清理；
+        人工在画布上删除时传 force=True。父节点被清理时子节点变为游离根节点。
         """
         if node_id not in self.nodes:
             return f"节点 {node_id} 不存在"
         node = self.nodes[node_id]
+        if node.data.get("_manual") and not force:
+            return f"节点 {node_id} 由人工创建，不可自动清理"
         if any(not gid.startswith("_") for gid in node.goals):
             return f"{node_id} 仍有目标，不可清理"
         orphans = self.detach(node_id)
@@ -548,6 +550,7 @@ def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
         layer = op.get("layer")
         n = Node(nid, layer=int(layer) if layer is not None else
                  ((parent.layer + 1) if parent else 0))
+        n.data["_manual"] = True
         tree.nodes[nid] = n
         if parent:
             n.parent = parent
@@ -555,6 +558,17 @@ def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
         else:
             tree.roots.append(n)
         return f"新建 {nid}", True
+
+    if kind == "set_manual":
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在", False
+        on = bool(op.get("value"))
+        if on:
+            n.data["_manual"] = True
+        else:
+            n.data.pop("_manual", None)
+        return f"{nid} {'已保护（自主 prune 跳过）' if on else '已取消保护'}", True
 
     if kind in ("move", "detach"):
         n = tree.nodes.get(nid)
@@ -576,7 +590,7 @@ def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
         return f"{nid} 变为游离根", True
 
     if kind == "prune":
-        msg = tree.prune(nid)
+        msg = tree.prune(nid, force=True)   # 人工删除可绕过自动 prune 保护
         return msg, "仍有目标" not in msg and "不存在" not in msg
 
     return f"未知操作 {kind}", False

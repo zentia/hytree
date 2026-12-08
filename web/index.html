@@ -383,7 +383,7 @@ function cardHtml(n) {
   h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
   h += `<div class="head"><span class="nid">${esc(n.node.title || n.id)}</span>
     ${n.node.title ? `<span class="tags">${esc(n.id)}</span>` : ""}
-    <span class="role">${isParent ? "父" : "子"}</span>
+    <span class="role">${isParent ? "父" : "子"}${n.node.manual ? " · 人工" : ""}</span>
     ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
     ${n.node.category ? `<span class="cat">&lt;${esc(n.node.category)}&gt;</span>` : ""}</div>`;
   h += `<div class="card-tags">${own.length ? "规范 " + esc(aliasList(own)) : "无规范"}
@@ -570,6 +570,7 @@ function treeEditHtml(n) {
       <button onclick="submitTreeEdit('${esc(n.id)}','move')">移动</button>
       <button onclick="submitTreeEdit('${esc(n.id)}','detach')">脱离父节点</button>
       <button class="del" onclick="submitTreeEdit('${esc(n.id)}','prune')">删除空节点</button>
+      <button onclick="submitTreeEdit('${esc(n.id)}','set_manual')">${n.manual ? "取消保护" : "保护节点"}</button>
     </div>
   </div>`;
 }
@@ -584,6 +585,10 @@ async function submitTreeEdit(nid, op) {
   const body = {op, node: nid};
   if (op === "set_model") body.value = $(`te-model-${nid}`).value;
   if (op === "move") body.parent = $(`te-parent-${nid}`).value;
+  if (op === "set_manual") {
+    const nd = (_flat.find(x => x.id === nid) || {}).node || {};
+    body.value = !nd.manual;
+  }
   const r = await api("/api/tree/edit", body);
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已应用" : "操作失败");
@@ -730,7 +735,7 @@ function renderInspector() {
   const nd = n.node, d = _ruleDetail[n.id] || {};
   const eff = d.effective || [];
   let h = `<h3><span class="nid">${esc(n.id)}</span>
-    <span class="w">${nd.children && nd.children.length ? "父" : "子"}</span>
+    <span class="w">${nd.children && nd.children.length ? "父" : "子"}${nd.manual ? " · 已保护" : ""}</span>
     <span class="spacer"></span><button onclick="closeInspector()">×</button></h3>`;
   h += `<div class="row"><b>标题</b>：${esc(nd.title || n.id)}
     <button onclick="startInspectorEdit('title','')">编辑</button></div>`;

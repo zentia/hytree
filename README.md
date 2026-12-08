@@ -161,6 +161,8 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 - 左列还含「全部目标」清单，覆盖 pending/accepted 等所有状态；**pending 项带「执行」按钮**，标题处有「执行全部待办」
 - 右列：待验收列表（通过/拒绝/删除按钮）、执行失败列表（重试/删除按钮）
 
+**人工节点的 prune 保护**：人工 `create` 的节点会自动写 `data["_manual"]=True`；`Tree.prune` 默认拒绝清理这类节点，自主决策的 `prune` 动作因此不会把人搭的结构拆掉（`decide._render` 给状态标 `[人工]`，SYSTEM_PROMPT 同步加约束）。人工在画布「编辑」面板删除时走 `apply_tree_op` 的 `prune` 并传 `force=True`，仍可删除；`set_manual` 操作可给任意节点加/取消保护。缺少这层保护时，人工创建的空节点会在几十秒内被决策步 `prune` 连续清掉。
+
 **人工修改模型树**：树节点行的「编辑 ▸」展开面板可改模型规格（hy4 / hy4-flash / 未指派）、把节点挂到别的父节点或变为游离根、脱离父节点、删除空节点；**画布右键创建节点**：空白处右键「新建节点（根节点）」，在卡片上右键「创建该节点的子节点」，节点落在右键处的世界坐标（位置存 `localStorage`），id 由后端 `next_tree_id` 自动生成。走 `POST /api/tree/edit {"op":...,"node":...,...}`，`core.apply_tree_op` 直接改结构，**不走 `Tree.attach` 的大模型兼容性裁决**（人工有权决定），并做"不能挂到自身或自己的后代下"的成环防护；`prune` 复用 `Tree.prune`，只清无目标的空节点、子节点变游离根。
 
 人工改树通过 `store.mutate` 局部落库，同时写 `tree_ops` 显式操作记录；决策步提交前 `merge_external_changes` 在旧快照上**重放**这些记录、`_finish` 提交后只清已处理的 seq，避免被全量 save 覆盖。编辑面板与折叠状态一样保存在前端集合里，轮询重建树后仍保持。
