@@ -247,10 +247,13 @@
     max-height: 66px; overflow: hidden; }
   .actions { display: flex; gap: 6px; flex-shrink: 0; }
   .actions button { padding: 4px 9px; font-size: 12px; }
-  table.log { width: 100%; border-collapse: collapse; font-size: 12px; }
-  table.log td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
-  table.log td:first-child { color: var(--muted); white-space: nowrap; width: 130px; }
-  table.log td:nth-child(2) { color: var(--accent); white-space: nowrap; width: 90px; }
+  table.log { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  table.log td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top;
+                 overflow-wrap: anywhere; word-break: break-word; }
+  table.log td:first-child { color: var(--muted); white-space: nowrap; width: 62px;
+                             overflow: hidden; text-overflow: ellipsis; }
+  table.log td:nth-child(2) { color: var(--accent); white-space: nowrap; width: 132px;
+                              overflow: hidden; text-overflow: ellipsis; }
   .empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
   #exec-hint { color: var(--accent); }
   #exec-hint.done { color: var(--ok); } #exec-hint.err { color: var(--err); }
@@ -1425,9 +1428,13 @@ async function refresh(force = false) {
          <button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
          </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
       renderRuleList(rs);
-      $("log").innerHTML = (l.log || []).slice(0, 12).map(x =>
-        `<tr><td>${esc(x.ts.slice(11,19))}</td><td>${esc(x.action)}</td>
-         <td>${esc(x.msg)}</td></tr>`).join("");
+      $("log").innerHTML = (l.log || []).slice(0, 12).map(x => {
+        const msg = String(x.msg || "");
+        const short = msg.length > 240 ? msg.slice(0, 240) + "…（悬浮看全文）" : msg;
+        return `<tr><td title="${esc(x.ts)}">${esc(x.ts.slice(11,19))}</td>
+          <td title="${esc(x.action)}">${esc(x.action)}</td>
+          <td title="${esc(msg)}">${esc(short)}</td></tr>`;
+      }).join("");
     }
     // 编辑集中在详情面板，刷新后必须同步面板内容
     if (_selectedNode && !_inspectorEdit) renderInspector();

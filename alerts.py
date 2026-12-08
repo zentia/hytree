@@ -141,13 +141,14 @@ def _check_orphans(now: float) -> list[dict]:
         try:
             _ps("Stop-Process -Id " + ",".join(str(x) for x in to_kill)
                 + " -Force -ErrorAction SilentlyContinue -Confirm:$false", 15.0)
-            reaped = f"已清理 {len(to_kill)} 个进程 {to_kill}"
+            reaped = f"已清理 {len(to_kill)} 个进程（叶→根）"
         except Exception as e:
             reaped = f"清理失败：{e}"
     elif to_kill:
         reaped = "仅告警未清理（alert_orphan_reap=0）"
+    created_str = roots[0][1][:19] if roots else "?"
     msg = (f"发现 {len(roots)} 组孤儿 runner（根 PID {[r[0] for r in roots]}，"
-           f"创建于 {[r[1] for r in roots]}），{reaped}；当前执行组未受影响")
+           f"创建于 {created_str}），{reaped}；当前执行组未受影响")
     a = _emit("ORPHAN_RUNNER", "warn", "", "", msg, now)
     return [a] if a else []
 
