@@ -1394,9 +1394,9 @@ async function refresh(force = false) {
     $("c-budget").textContent = `${b.today} / ${b.limit}`;
     const badge = $("badge");
     badge.textContent = b.halted ? "异常线已触发" : (o.paused ? "已暂停" :
-      (o.busy ? "决策中" : "运行中"));
+      (_progressActive.size ? "执行中"
+        : (o.activity === "supervise" ? "监管中" : (o.busy ? "决策中" : "运行中"))));
     badge.className = "badge " + (b.halted ? "halt" : "live");
-    $("updated").textContent = "更新于 " + new Date().toLocaleTimeString();
     $("updated").textContent = `更新于 ${new Date().toLocaleTimeString()} · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
     const h = treeHash(o.tree || []);
     if (force || h !== _treeHash) {

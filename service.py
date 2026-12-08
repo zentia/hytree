@@ -46,6 +46,7 @@ _busy = threading.Event()
 _exec_waiting = threading.Event()   # 有手动执行请求在等决策锁：调度线程本轮让路
 _steps = {"n": 0, "skipped": 0}
 _decide_failures = {"n": 0}
+_activity = {"kind": ""}   # decide / supervise；执行态以 exec_progress 为准
 _last = {"state": None, "action": None}
 _last_supervise = {"ts": 0.0}   # 上次监管扫描的时间戳
 IDLE_SKIP = os.environ.get("HYTREE_IDLE_SKIP", "1") == "1"
@@ -78,12 +79,13 @@ def stop():
 
 
 def _step():
-    """执行步：消费事件 → 加载最新树 → 执行模型单步（exec/refine/idle）→ 持久化。"""
+    """执行步：加载最新树 → 执行模型单步（exec/refine/idle）→ 持久化。"""
     if _budget_exceeded():
         _budget_halted.set()
         raise RuntimeError(f"成本熔断：今日累计 API 调用已达上限 {DAILY_LIMIT}")
     with _lock:
         _busy.set()
+        _activity["kind"] = "decide"
         try:
             tree = store.load()
             _last["state"] = tree_state_hash(tree)
@@ -94,6 +96,7 @@ def _step():
             return r
         finally:
             _busy.clear()
+            _activity["kind"] = ""
 
 
 def _supervise_step():
@@ -103,6 +106,7 @@ def _supervise_step():
         raise RuntimeError(f"成本熔断：今日累计 API 调用已达上限 {DAILY_LIMIT}")
     with _lock:
         _busy.set()
+        _activity["kind"] = "supervise"
         try:
             tree = store.load()
             r = supervise_step(tree, verbose=True)
@@ -111,6 +115,7 @@ def _supervise_step():
             return r
         finally:
             _busy.clear()
+            _activity["kind"] = ""
 
 
 def _due_for_supervise() -> bool:
@@ -265,6 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 "started": _started, "interval": INTERVAL,
                 "steps": _steps["n"], "skipped": _steps["skipped"],
                 "busy": _busy.is_set(),
+                "activity": _activity["kind"],
                 "stats": store.service_stats(),
                 "budget": {"limit": DAILY_LIMIT, "today_calls": store.today_api_calls(),
                            "halted": _budget_halted.is_set()},

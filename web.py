@@ -73,6 +73,7 @@ def overview(tree, service) -> dict:
         "running": service._running.is_set(),
         "paused": service._paused.is_set(),
         "busy": service._busy.is_set(),
+        "activity": service._activity["kind"],
         "interval": service.INTERVAL,
         "budget": {"limit": service.DAILY_LIMIT,
                    "today": store.today_api_calls(),
