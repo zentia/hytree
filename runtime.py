@@ -35,6 +35,8 @@ SYSTEM_TEMPLATE = """你是模型树中的子模型，负责聚焦事务本身�
   不要用 pwd、uname、ls -la、head、tail、wc，也不要用分号连接。
 - 当前工作目录是 workspace（{workspace}）；可用绝对路径访问其它盘，如 cd /d E:\\OSGame。
 - 命令或参数里含 & 或空格时要用双引号包裹。
+- run_command 单次超时 {cmd_timeout} 秒；一条命令里不要同时做大范围扫描
+  （如全引擎 findstr /s）与多个 svn diff，拆成小命令分步执行。
 
 规则：
 - 需要真实数据/执行结果时，必须调用工具，不要编造。
@@ -62,7 +64,8 @@ def run(goal: str, model: str, scope: list[str] | None = None,
     client = child_client(model)
     system = SYSTEM_TEMPLATE.format(tools=tools.describe(),
                                    workspace=str(tools.workspace()),
-                                   max_steps=max_steps)
+                                   max_steps=max_steps,
+                                   cmd_timeout=tools.COMMAND_TIMEOUT)
     history = [f"目标：{goal}"]
     if scope:
         history.append(f"边界：{scope}")
@@ -92,4 +95,18 @@ def run(goal: str, model: str, scope: list[str] | None = None,
         if verbose:
             print(f"  [{line}]")
         history.append(f"你调用了 {name}({json.dumps(args, ensure_ascii=False)})，结果：\n{result[:3000]}")
-    return "达到工具调用轮数上限，未能给出最终结论", trace, False
+    # 轮数用尽时再给一次收尾机会：只要求基于已有信息综合，不再调用工具。
+    # 否则前面所有取证都白费，直接返回固定失败文本。
+    wrap = (
+        "工具调用轮数已用尽。请基于上面已获得的信息直接给出最终结论，"
+        "不要再调用工具。只输出 {\"action\":\"final\",\"content\":\"最终答案\"}；"
+        "信息不足时明确写出未覆盖的部分，不要编造。"
+    )
+    raw = client.chat(system, "\n\n".join(history) + "\n\n" + wrap)
+    action = _parse(raw)
+    trace.append("[收尾] 工具轮数用尽，基于已有信息综合")
+    if action is None:
+        return raw, trace, True
+    if action.get("action") == "final":
+        return action.get("content", ""), trace, True
+    return "工具轮数用尽后模型仍尝试调用工具，未能给出最终结论", trace, False
