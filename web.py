@@ -240,13 +240,21 @@ def progress() -> dict:
             "waiting": service._exec_waiting.is_set()}
 
 
+CONFIG_PRESETS = [
+    {"name": "csharp_compile", "alias": "C# 编译检查（check-csharp-compile）",
+     "verify_command": "powershell -ExecutionPolicy Bypass -Command \"& '{workspace}\\.codebuddy\\skills\\check-csharp-compile\\check_compile.ps1' -CsprojPath '..\\Program\\Assembly-CSharp-Editor.csproj'\"",
+     "verify_timeout": "600"},
+]
+
+
 def config() -> dict:
     """运行配置；workspace 以 tools.workspace() 当前实际生效值为准。"""
     return {"workspace": str(tools.workspace()),
             "env": os.environ.get("HYTREE_WORKSPACE", ""),
             "saved": store.get_config("hytree_workspace", ""),
             "verify_command": store.get_config("verify_command", ""),
-            "verify_timeout": store.get_config("verify_timeout", "300") or "300"}
+            "verify_timeout": store.get_config("verify_timeout", "300") or "300",
+            "presets": CONFIG_PRESETS}
 
 
 def set_config(body: dict) -> dict:

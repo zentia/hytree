@@ -318,6 +318,8 @@
               <button class="primary" onclick="saveConfig()">应用</button>
             </div>
             <div class="hint" id="cfg-vhint"></div>
+            <div class="hint" style="margin-top:6px">一键预设：</div>
+            <div class="feed" id="cfg-presets"></div>
           </div>
         </section>
         <section data-sec="feed">
@@ -1593,6 +1595,7 @@ async function delGoal(gid, btn) {
   refresh();
 }
 
+let _configPresets = [];
 async function loadConfig() {
   const r = await api("/api/config");
   $("cfg-workspace").value = r.saved || r.workspace;
@@ -1600,6 +1603,16 @@ async function loadConfig() {
   $("cfg-vtimeout").value = r.verify_timeout || "300";
   cfgHint(r);
   cfgVHint(r);
+  _configPresets = r.presets || [];
+  $("cfg-presets").innerHTML = _configPresets.map(p =>
+    `<button onclick="applyPreset('${esc(p.name)}')" title="${esc(p.verify_command)}">${esc(p.alias)}</button>`).join("");
+}
+async function applyPreset(name) {
+  const p = _configPresets.find(x => x.name === name);
+  if (!p) return;
+  $("cfg-verify").value = p.verify_command;
+  $("cfg-vtimeout").value = p.verify_timeout;
+  await saveConfig();
 }
 function cfgHint(r) {
   const src = r.env ? "启动环境变量" : (r.saved ? "网页配置" : "默认");
