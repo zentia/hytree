@@ -55,11 +55,28 @@ SYSTEM_PROMPT = (
     "- exec 用于存在 pending 目标、需要真正执行时。\n"
     "- prune 只用于【没有任何具体目标】的空节点（父节点仅含归类目标也算空）；"
     "父节点被清理时子节点变为游离根节点，后续仍由你决定归类。绝不对仍有目标的节点执行 prune。\n"
-    "- plant 极少使用，只能挂子/叶子节点，父节点不承接执行目标。\n"
+    "- plant 极少使用，只能挂子/叶子节点，父节点不承接执行目标；"
+    "不得派生与已有目标语义重复或仅换措辞的需求，信息不足时应在已有目标内补充，"
+    "而不是新增目标。\n"
     "- 优先做最推进运转目标的一步：有未指派先 assign，有游离节点先归类，"
     "有 pending 目标可 exec，有反哺建议可 refine；都无事可做时选 idle。\n"
     "- 不要重复历史里已做过的相同动作。\n"
 )
+
+
+def next_tree_id(tree: Tree, prefix: str) -> str:
+    """生成不与现存（及历史可见）目标/节点冲突的 g*/N* 编号。
+
+    不能用 len(tree.nodes)：prune 删节点后编号会回收，导致新目标撞上旧 gid。
+    """
+    used = set()
+    for nid, node in tree.nodes.items():
+        if prefix == "N" and nid.startswith("N") and nid[1:].isdigit():
+            used.add(int(nid[1:]))
+        for gid in node.goals:
+            if gid.startswith(prefix) and gid[len(prefix):].isdigit():
+                used.add(int(gid[len(prefix):]))
+    return f"{prefix}{max(used, default=-1) + 1}"
 
 
 def render_state(tree: Tree) -> str:
@@ -140,8 +157,8 @@ def apply_action(tree: Tree, action: dict) -> str:
 
     if kind == "plant":
         intent = action.get("intent", "未命名目标")
-        node = action.get("node") or f"N{len(tree.nodes)}"
-        gid = f"g{len(tree.nodes)}"
+        node = action.get("node") or next_tree_id(tree, "N")
+        gid = next_tree_id(tree, "g")
         tree.plant_goal(Goal(id=gid, intent=intent, origin="model"), node_id=node)
         return f"派生需求 [{intent}] → 节点 {node}"
 
@@ -186,8 +203,10 @@ def apply_action(tree: Tree, action: dict) -> str:
         node = action.get("node")
         if node and node in tree.nodes:
             done = executor.execute_node(tree, node)
+            tree._protected = set(done.keys())
             return f"执行 {node} 上 {len(done)} 个目标"
         done = executor.execute_all(tree)
+        tree._protected = set(done.keys())
         return f"执行 {len(done)} 个待办目标"
 
     if kind == "prune":
@@ -266,8 +285,12 @@ def merge_external_changes(tree: Tree, protected: set[str] | None = None):
 
 
 def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
-    handled = merge_external_changes(tree)
+    # exec 动作刚产出的状态不能被库里的旧快照回退（与 web.execute 同理）
+    protected = getattr(tree, "_protected", None)
+    handled = merge_external_changes(tree, protected=protected)
     store.save(tree)
+    if protected is not None:
+        del tree._protected
     store.clear_deletions(handled)   # 只清本次已合并的，避免误删竞态新增的记录
     store.append_tick(rid, tick, action, msg)
     elapsed = time.time() - t0

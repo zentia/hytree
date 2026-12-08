@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import store
 import web
-from decide import decide_step, render_state, tree_state_hash
+from decide import decide_step, render_state, tree_state_hash, next_tree_id
 from pathlib import Path
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -92,9 +92,9 @@ def _drain_events():
     from protocol import Goal
     for intent in intents:
         def do(tree, intent=intent):
-            gid = f"g{len(tree.nodes)}"
+            gid = next_tree_id(tree, "g")
             tree.plant_goal(Goal(id=gid, intent=intent, origin="requester"),
-                            node_id=f"N{len(tree.nodes)}")
+                            node_id=next_tree_id(tree, "N"))
         store.mutate(do)
     return len(intents)
 

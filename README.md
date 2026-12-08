@@ -123,6 +123,10 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 **删除目标**：三个入口都支持——Web 各处删除按钮（二次确认）、REPL `g` 列出全部目标后 `d <序号>`、CLI `agent.py delete <gid>`。后端 `store.delete_goal` 是**局部更新**（只删一个 Goal，保留节点），同时写 `deleted_goals` 显式删除记录；决策步提交前 `decide._merge_external_changes` **只依据该记录**移除快照里的目标，绝不靠"库里不存在该 gid"推断删除（并发交错时会把整树目标误判为已删除）。合并后只清理本次已处理的记录。
 
+**目标编号与派生去重**：`decide.next_tree_id` 按现存 gid/nid 取最大值 +1 生成 `g*`/`N*`，不再用 `len(tree.nodes)`（prune 删节点后编号会回收、撞上历史 gid）；`plant` 与投喂事件都统一走它。SYSTEM_PROMPT 明确要求 `plant` 不得派生与已有目标语义重复或仅换措辞的需求。注意这是**引导而非硬指标**，语义相似度仍由模型判断。
+
+**exec 动作的状态保护**：`apply_action` 的 exec 分支把本次执行的 gid 集合记为 `tree._protected`，`_finish` 传给 `merge_external_changes(protected=...)`，避免被库里旧快照回退成 pending（与 `web.execute` 同理）；合并后清理该临时属性。缺了这层会出现"反复执行同一批目标却始终 pending"。
+
 **轮数用尽的收尾**：`runtime.run` 在 `max_steps` 耗尽后**追加一次收尾调用**，要求模型只基于已有信息输出 `final`、不再调工具；成功则记为 `executed`（结论可能不完整，由发起方验收时判断），仍在调工具才记 `failed`，trace 末尾留 `[收尾]` 标记。避免 6 轮全用于取证、直接返回固定失败文本导致前功尽弃。
 
 **执行体平台提示与步数**：`runtime.SYSTEM_TEMPLATE` 明确告知子模型当前是 Windows / `cmd.exe`（`&`/`&&`、`dir`/`type`/`cd /d`，禁用 `pwd`/`uname`/`ls -la`/`head`/`tail`/`wc`/分号）、workspace 路径、可用绝对路径访问其它盘，并要求直接围绕目标取数。`HYTREE_MAX_STEPS`（默认 6）可按需调大；注意每步重发完整 history，prompt 长度 O(k)，累计 token 成本 **O(N²)**，不宜设过大。
