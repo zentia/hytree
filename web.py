@@ -244,7 +244,9 @@ def config() -> dict:
     """运行配置；workspace 以 tools.workspace() 当前实际生效值为准。"""
     return {"workspace": str(tools.workspace()),
             "env": os.environ.get("HYTREE_WORKSPACE", ""),
-            "saved": store.get_config("hytree_workspace", "")}
+            "saved": store.get_config("hytree_workspace", ""),
+            "verify_command": store.get_config("verify_command", ""),
+            "verify_timeout": store.get_config("verify_timeout", "300") or "300"}
 
 
 def set_config(body: dict) -> dict:
@@ -260,4 +262,13 @@ def set_config(body: dict) -> dict:
         os.environ["HYTREE_WORKSPACE"] = raw
     else:
         os.environ.pop("HYTREE_WORKSPACE", None)
+    if "verify_command" in body:
+        store.set_config("verify_command", (body.get("verify_command") or "").strip())
+    if "verify_timeout" in body:
+        t = (body.get("verify_timeout") or "").strip()
+        try:
+            t = str(max(1.0, float(t)))
+        except ValueError:
+            t = "300"
+        store.set_config("verify_timeout", t)
     return {"ok": True, **config()}

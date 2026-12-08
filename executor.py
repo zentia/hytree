@@ -14,6 +14,8 @@ hytree 执行体（P2）—— 子模型真正执行目标，消费父模型唯�
 from __future__ import annotations
 
 import json
+import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -24,6 +26,7 @@ from hunyuan import child_client, HY_CHILD_MODEL
 import runtime
 import rules
 import store
+import tools
 
 RESULT_DIR = Path(__file__).parent / "output"
 
@@ -65,6 +68,33 @@ def execute_goal(node: Node, goal: Goal, on_step=None) -> tuple[str, list[str], 
                        lessons=store.lessons_for(node.node_id))
 
 
+def verify(node: Node, goal: Goal) -> tuple[bool, str] | None:
+    """承载层验收兜底：执行完跑可配置的编译/自测命令，不依赖模型自觉。
+
+    命令为空表示不启用；支持 {workspace} / {node} / {gid} 占位。
+    """
+    cmd = store.get_config("verify_command", "").strip()
+    if not cmd:
+        return None
+    try:
+        timeout = float(store.get_config("verify_timeout", "300") or 300)
+    except ValueError:
+        timeout = 300.0
+    cmd = (cmd.replace("{workspace}", str(tools.workspace()))
+              .replace("{node}", node.node_id).replace("{gid}", goal.id))
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=str(tools.workspace()),
+                           capture_output=True, text=True, timeout=timeout)
+        out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
+        return p.returncode == 0, (f"exit={p.returncode} 耗时={time.time()-t0:.1f}s\n"
+                                   + out[:8000])
+    except subprocess.TimeoutExpired:
+        return False, f"验收命令超时（{timeout}s）"
+    except OSError as e:
+        return False, f"验收命令执行失败：{e}"
+
+
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
     """父模型提供量化建议（可量化是一种抽象能力），仅为建议，非硬性指标。"""
     parent = node.parent
@@ -103,6 +133,20 @@ def execute_node(tree: Tree, node_id: str) -> dict:
         goal.result = result
         if trace:
             goal.result += "\n\n[工具轨迹]\n" + "\n".join(trace)
+        v = verify(node, goal)
+        if v is not None:
+            passed, vout = v
+            block = f"\n\n[验收兜底]\n{'通过' if passed else '未通过'}：{vout}"
+            marker = "\n\n[工具轨迹]\n"
+            if marker in goal.result:
+                head, tail = goal.result.split(marker, 1)
+                goal.result = head + block + marker + tail
+            else:
+                goal.result += block
+            store.append_progress(gid, f"[验收兜底] {'通过' if passed else '未通过'} → {vout[:160]}")
+            if not passed:
+                ok = False
+                store.add_lesson(gid, node_id, goal.intent, "承载层验收命令未通过", vout[:4000])
         goal.status = "executed" if ok else "failed"
         parent = node.parent
         if ok and parent is not None:
