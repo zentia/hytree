@@ -85,7 +85,7 @@ def run(goal: str, model: str, scope: list[str] | None = None,
                          for n in allowed if n in tools.REGISTRY)
     system = SYSTEM_TEMPLATE.format(tools=describe_allowed(),
                                    workspace=str(tools.workspace()),
-                                   cmd_timeout=tools.COMMAND_TIMEOUT)
+                                   cmd_timeout=tools.command_timeout())
     if brief:
         system += "\n\n【本节点职责与背景】\n" + brief
     if rules_text:

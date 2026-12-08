@@ -318,6 +318,11 @@
               <button class="primary" onclick="saveConfig()">应用</button>
             </div>
             <div class="hint" id="cfg-vhint"></div>
+            <div class="hint" style="margin-top:6px">命令超时（秒）：run_command 单次上限，外部 CLI 较慢时调大。</div>
+            <div class="feed">
+              <input type="text" id="cfg-ctimeout" style="max-width:86px" placeholder="默认 30" />
+              <button onclick="saveConfig()">应用</button>
+            </div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
             <div class="feed" id="cfg-presets"></div>
           </div>
@@ -1601,6 +1606,7 @@ async function loadConfig() {
   $("cfg-workspace").value = r.saved || r.workspace;
   $("cfg-verify").value = r.verify_command || "";
   $("cfg-vtimeout").value = r.verify_timeout || "300";
+  $("cfg-ctimeout").value = r.command_timeout || "30";
   cfgHint(r);
   cfgVHint(r);
   _configPresets = r.presets || [];
@@ -1626,7 +1632,8 @@ async function saveConfig() {
   const r = await api("/api/config/set", {
     workspace: $("cfg-workspace").value,
     verify_command: $("cfg-verify").value,
-    verify_timeout: $("cfg-vtimeout").value
+    verify_timeout: $("cfg-vtimeout").value,
+    command_timeout: $("cfg-ctimeout").value
   });
   if (!r.ok) { $("cfg-hint").textContent = r.error; return; }
   cfgHint(r); cfgVHint(r);

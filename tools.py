@@ -14,10 +14,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 from hunyuan import child_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
+import store
 
 DEFAULT_WORKSPACE = Path(__file__).parent / "workspace"
 COMMAND_TIMEOUT = 30
@@ -43,17 +45,36 @@ def _safe_path(rel: str) -> Path | None:
     return None
 
 
+_TIMEOUT_CACHE = {"ts": 0.0, "value": None}
+
+
+def command_timeout() -> float:
+    """命令超时可配：环境变量 > config 表 > 内置默认；短缓存避免每命令都开库。"""
+    now = time.monotonic()
+    if _TIMEOUT_CACHE["value"] is not None and now - _TIMEOUT_CACHE["ts"] < 5:
+        return _TIMEOUT_CACHE["value"]
+    try:
+        v = float(os.environ.get("HYTREE_COMMAND_TIMEOUT")
+                  or store.get_config("command_timeout", "")
+                  or COMMAND_TIMEOUT)
+    except (ValueError, OSError):
+        v = float(COMMAND_TIMEOUT)
+    _TIMEOUT_CACHE.update(ts=now, value=v)
+    return v
+
+
 def _run_command(args: dict, ctx: dict) -> str:
     cmd = args.get("command", "")
     if not cmd:
         return "错误：缺少 command"
+    t = command_timeout()
     try:
         p = subprocess.run(cmd, shell=True, cwd=str(workspace()),
-                           capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+                           capture_output=True, text=True, timeout=t)
         out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
         return f"exit={p.returncode}\n{out[:MAX_OUTPUT]}"
     except subprocess.TimeoutExpired:
-        return f"错误：命令超时（{COMMAND_TIMEOUT}s）"
+        return f"错误：命令超时（{t}s）"
     except Exception as e:
         return f"错误：{e}"
 

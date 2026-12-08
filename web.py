@@ -254,7 +254,8 @@ def config() -> dict:
             "saved": store.get_config("hytree_workspace", ""),
             "verify_command": store.get_config("verify_command", ""),
             "verify_timeout": store.get_config("verify_timeout", "300") or "300",
-            "presets": CONFIG_PRESETS}
+            "presets": CONFIG_PRESETS,
+            "command_timeout": str(tools.command_timeout())}
 
 
 def set_config(body: dict) -> dict:
@@ -279,4 +280,11 @@ def set_config(body: dict) -> dict:
         except ValueError:
             t = "300"
         store.set_config("verify_timeout", t)
+    if "command_timeout" in body:
+        t = (body.get("command_timeout") or "").strip()
+        try:
+            t = str(max(1.0, float(t)))
+        except ValueError:
+            t = str(tools.COMMAND_TIMEOUT)
+        store.set_config("command_timeout", t)
     return {"ok": True, **config()}

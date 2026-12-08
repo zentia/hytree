@@ -79,6 +79,15 @@ SEED_RULES = {
         "tools": ["delegate"],
     },
     # --- 技能型（规范带操作提示） ---
+    "connect_devops": {
+        "alias": "蓝盾流水线通道",
+        "weight": 0.9,
+        "text": "允许通过本机 devops CLI 读取与修改蓝盾流水线编排（保存编排草稿不属于版本库提交动作）；保存草稿前先在结论里写清目标流水线与改动参数，发布正式版本由人工完成。",
+        "hint": "用 run_command 调 C:/Python314/python.exe 执行 "
+                "C:\\Users\\zentiali\\.workbuddy\\skills\\yongyiduan-1771996416__knot\\scripts\\ 下 CLI："
+                "pipeline_client.py 查流水线，pipeline_generate_client.py get-version 读编排、"
+                "save-draft 改草稿；鉴权已在该 skill 的 config.json，无需 token。",
+    },
     "skill_self_test": {
         "alias": "落地后自测",
         "weight": 0.9,
