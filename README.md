@@ -107,19 +107,27 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 | `http_get` | 只读 HTTP GET |
 | `delegate` | 派发子需求给独立子 agent（可指定规格，默认沿用当前指派） |
 
-### 父模型指派的能力集（MCP / 技能 / 规范）
+### 节点规范（唯一的能力抽象）
 
-父模型的决定权不止"选哪个模型规格"，还包括**为子模型选择完成该目标所需的能力集**，仍在 `assign` 的**同一次 API 调用**里完成，不增加调用次数：
+**只有规范，没有并列的 MCP / 技能 / 能力集概念**——它们都是规范的面向。一条规范同时是：
 
-| 类别 | 对应 | 目录 |
+| 面向 | 字段 | 作用 |
 |------|------|------|
-| MCP 工具通道 | 一组可调用的工具 | `local_fs` / `shell` / `web` / `agent`（`capabilities.MCP`） |
-| 技能 | 工具组合 + 操作提示 | `code_search` / `vcs_trace` / `web_research` / `sub_agent` / `file_output`（`SKILLS`） |
-| 规范 | 注入 system 的约束 | `evidence_only` / `no_destructive` / `concise` / `cite_paths`（`RULES`） |
+| 权重 | `weight` | 注入优先级，也参与父子继承时的强度 |
+| 约束 | `text` | 注入子模型 system 的约束文本 |
+| 技能 | `hint` | 可选的操作提示 |
+| 连接器 / 插件 | `tools` | 该规范开启的工具通道 |
 
-链路：`core.decide_models_batch` 输出 `{"assignments":{"N1":{"model":...,"mcp":[...],"skills":[...],"rules":[...]}}}` → `_apply_assignments` 写 `node.model` 与 `node.capabilities`（存 `data["_caps"]`，**不新增表列**）→ `executor.execute_goal` 传入 `runtime.run` → `capabilities.resolve` 得到允许工具、技能提示、规范文本。
+目录在 `rules.py`（`evidence_only` / `no_destructive` / `concise` / `cite_paths` / `inherit_parent` / `connect_*` / `skill_*`）。
 
-约束落在**承载层**而非仅提示：`SYSTEM_TEMPLATE` 只列被允许的工具，技能提示与规范追加到 system，`tools.execute` 之前还会校验工具名是否在允许集合内，越权调用直接返回错误。父未指定能力时放开全部工具（保持"发挥最大能力"）；`normalize` 兼容旧缓存里的纯字符串规格。Web 树的节点行会显示已指派的能力标签。
+**每个节点（含父节点）都有自己的规范**：`Node.rules` 存 `data["_rules"]`，不新增表列。**子节点的规范要考虑父节点的规范**，由两层保证：
+
+1. 指派层：`core._ask_assignments` 在**同一次 `assign` 调用**里输出 `{"assignments":{"子节点":"规格"},"rules":{"节点":["规范id"]}}`，prompt 明确要求"先为父节点定规范，再据此为子节点定规范，不得与父冲突，必要时加 `inherit_parent`"，并列出各节点现有规范。
+2. 承载层：`rules.effective(node)` 沿父链合并规范（父在前、子在后、去重、按权重降序），`rules.resolve` 得到注入文本与允许工具；**即使模型指派时没写好，父规范也一定生效**。
+
+消费链：`_apply_assignments` 写 `node.model` 与各节点 `rules` → `executor.execute_goal` 调 `rules.resolve(node)` → `runtime.run(rules_text=..., allowed=...)`。`SYSTEM_TEMPLATE` 只列被允许的工具，规范文本追加到 system，`tools.execute` 之前再次校验工具名，越权调用直接返回错误。父链上没有任何规范开启工具时放开全部工具（保持"发挥最大能力"）。`normalize` 兼容旧缓存里 dict 形态的规格值。
+
+Web 树节点显示「规范 …」与「继承 …」两种标签，后者是从父链合并来的规范。
 
 安全边界（承载基础设施层的硬指标）：文件/命令限定在 `workspace/`（`HYTREE_WORKSPACE` 可配）、路径越界拦截、命令超时、输出截断、无任意代码执行与网络写操作。工具轨迹随结果一并持久化到 `Goal.result`。
 
@@ -251,6 +259,7 @@ LLM 无状态，每步仍需完整上下文，所以这里是"紧凑全量视图
 | `service.py` | 常驻 HTTP 服务 + 调度线程 + 结构化指标 |
 | `runtime.py` | tool-use 循环（纯文本 JSON 工具协议，模型无关） |
 | `tools.py` | 受限工具注册表 + 子 agent 委托 |
+| `rules.py` | 节点规范目录（权重/约束/技能/连接器/插件）+ 父子继承合并 |
 | `verify_p0.py` | P0 三项验收脚本 |
 | `main.py` | 早期固定流程演示（参考用） |
 

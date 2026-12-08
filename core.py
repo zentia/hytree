@@ -22,7 +22,7 @@ import json
 from typing import Optional
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
-import capabilities
+import rules
 from hunyuan import HunyuanClient, abstract_client, HY_ABSTRACT_MODEL, HY_CHILD_MODEL
 
 
@@ -256,44 +256,59 @@ class Tree:
         """
         if parent is None or not parent.children:
             return {}
-        key = f"assign:{_subtree_signature(parent)}"
-        assignments = _cache_get(key, "assign")
-        if assignments is None:
-            children = parent.children
-            lines = []
-            for c in children:
-                intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
-                lines.append(f"{c.node_id}: {intents}")
-            system = (
-                "你是模型树中的父模型。你拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
-                f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
-                f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
-                "依据每个子模型承接目标的本质（复杂度、疑难程度、对正确性的要求）来判断，"
-                "并为每个子模型选择完成该目标所需的 MCP 通道、技能与规范。\n"
-                f"{capabilities.describe()}\n"
-                "只输出 JSON，格式："
-                '{"assignments":{"子模型名":{"model":"模型规格",'
-                '"mcp":["通道"],"skills":["技能"],"rules":["规范"]}}}'
-            )
-            raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
-            try:
-                assignments = json.loads(raw).get("assignments", {})
-            except json.JSONDecodeError:
-                assignments = {}
-            _cache_put(key, "assign", assignments)
-        return self._apply_assignments(parent, assignments)
+        key = f"assign_rules:v2:{_subtree_signature(parent)}"
+        payload = _cache_get(key, "assign")
+        if payload is None:
+            payload = self._ask_assignments([parent], {parent.node_id: key})
+        return self._apply_assignments(parent, payload.get("assignments", {}),
+                                       payload.get("rules", {}))
 
-    def _apply_assignments(self, parent: Node, assignments: dict) -> dict[str, str]:
-        """应用父模型指派；兼容旧缓存里的纯字符串规格。"""
+    def _ask_assignments(self, parents: list[Node], keys: dict) -> dict:
+        """一次 API 调用：定模型规格 + 给所有节点（含父）定规范。"""
+        lines = []
+        for p in parents:
+            lines.append(f"父 {p.node_id} 现有规范：{p.rules or ['（无）']}")
+            for c in p.children:
+                intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
+                lines.append(f"子 {c.node_id} (父 {p.node_id}) 现有规范：{c.rules or ['（无）']} 目标：{intents}")
+        system = (
+            "你是模型树中的父模型群，拥有唯一一项决定权：为每个子模型决定模型规格，"
+            "并为【每个节点（含父节点自己）】选择规范。\n"
+            f"可选规格：{HY_CHILD_MODEL}（完整能力）；{HY_ABSTRACT_MODEL}（轻量）。\n"
+            f"{rules.describe()}\n"
+            "规范同时是权重、约束、技能、连接器与插件：带 tools 的规范会开启对应工具通道，"
+            "带 hint 的规范会注入操作提示，weight 决定注入优先级。\n"
+            "必须【先为父节点定规范，再据此为子节点定规范】；子节点规范要考虑父节点规范，"
+            "不得与父冲突，必要时加入 inherit_parent。父规范会沿父链自动叠加到子节点。\n"
+            "只输出 JSON："
+            '{"assignments":{"子模型名":"模型规格"},'
+            '"rules":{"节点名":["规范id",...]}}'
+        )
+        raw = self.client.chat(system, "节点与其目标：\n" + "\n".join(lines))
+        try:
+            out = json.loads(raw)
+            if not isinstance(out, dict):
+                out = {}
+        except json.JSONDecodeError:
+            out = {}
+        payload = {"assignments": out.get("assignments") or {},
+                   "rules": out.get("rules") or {}}
+        for nid, key in keys.items():
+            _cache_put(key, "assign", payload)
+        return payload
+
+    def _apply_assignments(self, parent: Node, assignments: dict,
+                           rules_map: dict) -> dict[str, str]:
+        """应用指派；兼容旧缓存里 dict 形态的规格值。"""
         result = {}
+        parent.rules = rules.normalize(rules_map.get(parent.node_id))
         for c in parent.children:
-            caps = capabilities.normalize(assignments.get(c.node_id))
-            spec = caps["model"]
+            raw = assignments.get(c.node_id)
+            spec = raw.get("model") if isinstance(raw, dict) else raw
             if spec not in (HY_ABSTRACT_MODEL, HY_CHILD_MODEL):
                 spec = HY_CHILD_MODEL   # 缺省用完整能力（发挥最大能力）
-            caps["model"] = spec
             c.model = spec
-            c.capabilities = caps
+            c.rules = rules.normalize(rules_map.get(c.node_id))
             result[c.node_id] = spec
         return result
 
@@ -302,39 +317,24 @@ class Tree:
         parents = [p for p in parents if p.children]
         if not parents:
             return 0
-        sigs = {p.node_id: _subtree_signature(p) for p in parents}
-        all_assign = {p.node_id: _cache_get(f"assign:{sigs[p.node_id]}", "assign")
-                      for p in parents}
-        missing = [p for p in parents if all_assign[p.node_id] is None]
+        sigs = {p.node_id: f"assign_rules:v2:{_subtree_signature(p)}" for p in parents}
+        all_payload = {p.node_id: _cache_get(sigs[p.node_id], "assign") for p in parents}
+        missing = [p for p in parents if all_payload[p.node_id] is None]
         if missing:
-            lines = []
+            batch = self._ask_assignments(missing, {p.node_id: sigs[p.node_id] for p in missing})
             for p in missing:
-                for c in p.children:
-                    intents = [g.intent for g in c.goals.values() if not g.id.startswith("_")]
-                    lines.append(f"{c.node_id} (父 {p.node_id}): {intents}")
-            system = (
-                "你是模型树中的父模型群，拥有唯一一项决定权：为每个子模型决定使用哪个模型规格。\n"
-                f"可选规格：{HY_CHILD_MODEL}（完整能力，适合复杂/疑难/需发挥最大能力的事务）；"
-                f"{HY_ABSTRACT_MODEL}（轻量，适合简单/明确/高频的事务）。\n"
-                "依据每个子模型承接目标的本质判断，并选择所需的 MCP 通道、技能与规范。\n"
-                f"{capabilities.describe()}\n"
-                "只输出 JSON："
-                '{"assignments":{"子模型名":{"model":"模型规格",'
-                '"mcp":["通道"],"skills":["技能"],"rules":["规范"]}}}'
-            )
-            raw = self.client.chat(system, "子模型与其目标：\n" + "\n".join(lines))
-            try:
-                batch = json.loads(raw).get("assignments", {})
-            except json.JSONDecodeError:
-                batch = {}
-            for p in missing:
-                own = {c.node_id: batch[c.node_id]
-                       for c in p.children if c.node_id in batch}
-                all_assign[p.node_id] = own
-                _cache_put(f"assign:{sigs[p.node_id]}", "assign", own)
+                # 每个父只取自己关心的节点，避免跨父互相覆盖
+                own_ids = {p.node_id, *(c.node_id for c in p.children)}
+                all_payload[p.node_id] = {
+                    "assignments": {k: v for k, v in batch["assignments"].items() if k in own_ids},
+                    "rules": {k: v for k, v in batch["rules"].items() if k in own_ids},
+                }
+                _cache_put(sigs[p.node_id], "assign", all_payload[p.node_id])
         total = 0
         for p in parents:
-            total += len(self._apply_assignments(p, all_assign[p.node_id]))
+            payload = all_payload[p.node_id] or {}
+            total += len(self._apply_assignments(p, payload.get("assignments", {}),
+                                                 payload.get("rules", {})))
         return total
 
     # --- 能力重排（由大模型判断重心） -------------------------------------

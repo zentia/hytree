@@ -71,13 +71,13 @@ class Node:
         self.model: Optional[str] = None
 
     @property
-    def capabilities(self) -> dict:
-        """父模型指派的 MCP / 技能 / 规范；存在 data["_caps"]，不新增表列。"""
-        return self.data.get("_caps") or {}
+    def rules(self) -> list[str]:
+        """本节点的规范 id 列表（父节点也有）；存在 data["_rules"]，不新增表列。"""
+        return self.data.get("_rules") or []
 
-    @capabilities.setter
-    def capabilities(self, value: dict):
-        self.data["_caps"] = value
+    @rules.setter
+    def rules(self, value: list[str]):
+        self.data["_rules"] = value
 
     # 失真度：随层级递增。层级越高，抽象越深，失真越大。
     # 叶子(0)失真≈0；每升一层，失真增加。这决定了它"下命令"的资格。

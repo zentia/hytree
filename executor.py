@@ -20,6 +20,7 @@ from protocol import Goal, Node
 from core import Tree
 from hunyuan import child_client, HY_CHILD_MODEL
 import runtime
+import rules
 
 
 def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
@@ -27,8 +28,9 @@ def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
     """
+    text, allowed = rules.resolve(node)
     return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
-                       capabilities=node.capabilities)
+                       rules_text=text, allowed=allowed)
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:

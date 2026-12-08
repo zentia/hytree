@@ -7,6 +7,7 @@ hytree Web 控制台 —— 后端数据聚合（只读 + 验收动作）。
 from __future__ import annotations
 
 import store
+import rules
 
 
 def tree_payload(tree) -> list[dict]:
@@ -16,7 +17,8 @@ def tree_payload(tree) -> list[dict]:
         return {
             "id": node.node_id, "layer": node.layer, "depth": depth,
             "model": node.model,
-            "caps": node.capabilities,
+            "rules": node.rules,
+            "effective_rules": [x["id"] for x in rules.effective(node)],
             "category": abs_.category if abs_ else "",
             "goals": [{"gid": gid, "intent": g.intent, "status": g.status,
                        "clearer": bool(g.clearer)}
