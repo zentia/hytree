@@ -1097,9 +1097,16 @@ function renderInspector() {
         <div class="progress-body">请求已发出，等待监管/决策步释放决策锁；开始执行后这里会逐步显示工具轨迹。</div></div>` : ""}
       ${g.status === "running" ? `<div class="progress-sec"><div class="progress-label">执行中 · 实时轨迹（${liveSteps.length} 步）</div>
         <div class="progress-body mono">${esc(liveSteps.join("\n") || "等待模型第一次工具调用…")}</div></div>` : ""}
+      ${["executed","failed","accepted"].includes(g.status) ? `
+        <div class="progress-sec"><div class="progress-label">结论文件</div>
+          <div class="feed" style="margin-top:5px">
+            <button onclick="window.open('/result/${esc(g.gid)}','_blank')">打开结论</button>
+            <a class="lnk" href="/result/${esc(g.gid)}.md" download>下载 .md</a>
+          </div>
+          <div class="tags">本地 output/${esc(g.gid)}.md（结论 / 验收建议 / 完整工具轨迹）</div></div>` : ""}
       ${showProgress && hasProgress ? `
-        ${g.conclusion ? `<div class="progress-sec"><div class="progress-label">结论</div><div class="progress-body">${esc(g.conclusion)}</div></div>` : ""}
-        ${g.trace ? `<div class="progress-sec"><div class="progress-label">工具轨迹（模型中间返回）</div><div class="progress-body mono">${esc(g.trace)}</div></div>` : ""}` : ""}
+        ${g.conclusion ? `<div class="progress-sec"><div class="progress-label">结论预览（${g.conclusion.length} 字，完整版见结论文件）</div><div class="progress-body">${esc(g.conclusion.slice(0,300))}${g.conclusion.length>300?"…":""}</div></div>` : ""}
+        ${g.trace ? `<div class="progress-sec"><div class="progress-label">工具轨迹（${g.trace.length} 字，完整版见结论文件）</div><div class="progress-body mono">${esc(g.trace.slice(0,300))}${g.trace.length>300?"…":""}</div></div>` : ""}` : ""}
       </div>`;
   }).join("")
     : '<div class="row">该节点暂无目标，点上方「＋ 新增目标」</div>';

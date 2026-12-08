@@ -14,6 +14,8 @@ hytree 执行体（P2）—— 子模型真正执行目标，消费父模型唯�
 from __future__ import annotations
 
 import json
+from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from protocol import Goal, Node
@@ -22,6 +24,32 @@ from hunyuan import child_client, HY_CHILD_MODEL
 import runtime
 import rules
 import store
+
+RESULT_DIR = Path(__file__).parent / "output"
+
+
+def write_result_file(node: Node, goal: Goal) -> str:
+    """把结论、验收建议与完整工具轨迹落盘为 Markdown，供本地阅读与 diff。"""
+    RESULT_DIR.mkdir(parents=True, exist_ok=True)
+    head, _, trace = goal.result.partition("\n\n[工具轨迹]\n")
+    lines = [f"# {goal.id} · {goal.intent}", "",
+             f"- 节点：{node.node_id}（{node.data.get('_title', '')}）",
+             f"- 状态：{goal.status}",
+             f"- 规格：{node.model or '未指派'}",
+             f"- 时间：{datetime.now().isoformat(timespec='seconds')}", ""]
+    if goal.success_criteria:
+        lines += ["## 验收建议"] + [f"- {c}" for c in goal.success_criteria] + [""]
+    lines += ["## 结论", head.strip() or "（无）", ""]
+    if trace:
+        lines += ["## 工具轨迹", "```text", trace.strip(), "```"]
+    body = "\n".join(lines) + "\n"
+    path = RESULT_DIR / f"{goal.id}.md"
+    path.write_text(body, encoding="utf-8")
+    hist = RESULT_DIR / "history"
+    hist.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    (hist / f"{goal.id}_{stamp}.md").write_text(body, encoding="utf-8")
+    return str(path)
 
 
 def execute_goal(node: Node, goal: Goal, on_step=None) -> tuple[str, list[str], bool]:
@@ -81,6 +109,10 @@ def execute_node(tree: Tree, node_id: str) -> dict:
         store.update_goal(gid, status=goal.status, result=goal.result,
                           success_criteria=goal.success_criteria)
         store.finish_progress(gid, goal.status)
+        try:
+            write_result_file(node, goal)
+        except OSError as e:
+            print(f"[result] 结论落盘失败 {gid}: {e}", flush=True)
         done[gid] = goal.result[:100]
     return done
 

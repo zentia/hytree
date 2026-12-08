@@ -4,5 +4,6 @@ hytree.db
 hytree.db-wal
 hytree.db-shm
 workspace/
+output/
 __pycache__/
 *.pyc

@@ -12,6 +12,7 @@ hytree 常驻服务（P1）—— 把 CLI 换成常驻进程，自主决策改�
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import queue
@@ -23,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import store
 import web
+import executor
 from decide import decide_step, render_state, tree_state_hash, next_tree_id
 from supervise import supervise_step
 from pathlib import Path
@@ -207,6 +209,49 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.startswith("/result/"):
+            name = self.path[len("/result/"):].split("?")[0]
+            want_md = name.endswith(".md")
+            gid = name[:-3] if want_md else name
+            if not gid or "/" in gid or "\\" in gid:
+                self._send({"error": "bad gid"}, 400)
+                return
+            path = executor.RESULT_DIR / f"{gid}.md"
+            if not path.is_file():
+                self._send({"error": "result not found"}, 404)
+                return
+            body = path.read_bytes()
+            if want_md:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            css = ("body{background:#0f1115;color:#e6e6e6;font:14px/1.75 system-ui,"
+                   "'Microsoft YaHei',sans-serif;margin:0;padding:32px 24px 80px}"
+                   ".wrap{max-width:1080px;margin:0 auto}"
+                   "h1{font-size:20px;margin:0 0 12px;color:#8ab4f8}"
+                   ".bar{margin-bottom:18px}a{color:#8ab4f8;text-decoration:none;"
+                   "border:1px solid #333;border-radius:6px;padding:5px 12px;margin-right:8px}"
+                   "pre{white-space:pre-wrap;word-break:break-word;background:#171a21;"
+                   "border:1px solid #262b36;border-radius:8px;padding:20px 22px;"
+                   "font:13px/1.8 ui-monospace,Consolas,'Microsoft YaHei',monospace}")
+            page = ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                    f"<title>{html.escape(gid)} · 执行结论</title><style>{css}</style></head>"
+                    f"<body><div class=\"wrap\"><h1>{html.escape(gid)} · 执行结论</h1>"
+                    "<div class=\"bar\">"
+                    f"<a href=\"/result/{html.escape(gid)}.md\" download>下载 .md</a>"
+                    f"<a href=\"javascript:location.reload()\">刷新</a></div>"
+                    f"<pre>{html.escape(body.decode('utf-8', errors='replace'))}</pre>"
+                    "</div></body></html>")
+            data = page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
         if self.path == "/api/overview":
             self._send(web.overview(store.load(), _SELF))
