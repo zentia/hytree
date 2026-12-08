@@ -259,7 +259,10 @@ def config() -> dict:
             "workbuddy_cli_command": store.get_config("workbuddy_cli_command", ""),
             "workbuddy_cli_timeout": store.get_config("workbuddy_cli_timeout", "") or "900",
             "workbuddy_supervisor_command": store.get_config("workbuddy_supervisor_command", ""),
-            "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900"}
+            "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900",
+            "external_facts_command": store.get_config("external_facts_command", ""),
+            "external_facts_file": store.get_config("external_facts_file", ""),
+            "external_facts_ttl": store.get_config("external_facts_ttl", "") or "600"}
 
 
 def set_config(body: dict) -> dict:
@@ -312,4 +315,14 @@ def set_config(body: dict) -> dict:
         except ValueError:
             t = "900"
         store.set_config("workbuddy_supervisor_timeout", t)
+    for key in ("external_facts_command", "external_facts_file"):
+        if key in body:
+            store.set_config(key, (body.get(key) or "").strip())
+    if "external_facts_ttl" in body:
+        t = (body.get("external_facts_ttl") or "").strip()
+        try:
+            t = str(max(1.0, float(t)))
+        except ValueError:
+            t = "600"
+        store.set_config("external_facts_ttl", t)
     return {"ok": True, **config()}

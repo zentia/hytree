@@ -98,6 +98,9 @@ SYSTEM_PROMPT = (
     "应优先用 tune_rules / briefs 把教训写成规范或职责要求（例如要求改动覆盖枚举、"
     "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
     "不要视而不见，也不要在教训未消化前反复 expand 同一分支。\n"
+    "- 【外部依据】是承载层从 iWiki 文档、企业微信文档/聊天整理、人工笔记等来源拉取的客观事实，"
+    "与【工程事实】同级：判断节点归属、职责梳理、子分工命名、规范选择时可以引用并注明来源；"
+    "与【工程事实】冲突时以【工程事实】为准。不要凭空编造外部文档或聊天内容。\n"
     "- 【关键】子节点生成依据优先取【工程事实】：真实存在的顶层/二级目录与模块名，"
     "以及【节点代码锚点】里该路径下的子目录、文件名，是命名子分工与写职责说明的首选素材；"
     "没有对应工程项时才可依据领域常识，且只能写通用职能名，绝不编造工程里不存在的模块名。"
@@ -127,6 +130,52 @@ _FACT_SKIP = {".svn", ".git", "Library", "Temp", "obj", "Logs", "Build", "Builds
               ".vs", ".idea", "UserSettings", "MemoryCaptures", "__Deprecated"}
 _FACT_CACHE = {"root": "", "ts": 0.0, "text": ""}
 _CHECK_CACHE = {"ts": 0.0, "text": ""}
+_EXT_CACHE = {"ts": 0.0, "text": ""}
+
+
+def external_facts() -> str:
+    """承载层拉取外部知识来源作为客观依据。
+
+    两种来源可叠加：
+      external_facts_command —— 本机命令输出（如 wecom-cli doc 搜索、iWiki 检索脚本）
+      external_facts_file    —— 本地文件（由主会话把 iWiki 文档/企微聊天整理写入）
+    返回空串表示未配置，不注入 prompt。
+    """
+    cmd = store.get_config("external_facts_command", "").strip()
+    file = store.get_config("external_facts_file", "").strip()
+    if not cmd and not file:
+        return ""
+    try:
+        ttl = float(store.get_config("external_facts_ttl", "600") or 600)
+    except ValueError:
+        ttl = 600.0
+    now = time.time()
+    if _EXT_CACHE["text"] and now - _EXT_CACHE["ts"] < ttl:
+        return _EXT_CACHE["text"]
+    parts = []
+    if file:
+        try:
+            p = Path(file)
+            if p.is_file():
+                parts.append(f"[文件 {p.name}]\n"
+                            + p.read_text(encoding="utf-8", errors="replace")[:12000])
+            else:
+                parts.append(f"[文件缺失] {file}")
+        except OSError as e:
+            parts.append(f"[文件读取失败] {e}")
+    if cmd:
+        try:
+            timeout = float(store.get_config("external_facts_timeout", "120") or 120)
+            r = subprocess.run(cmd.replace("{workspace}", str(tools.workspace())),
+                               shell=True, cwd=str(tools.workspace()),
+                               capture_output=True, text=True, timeout=timeout)
+            out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
+            parts.append("[命令输出]\n" + out[:12000])
+        except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+            parts.append(f"[命令失败] {e}")
+    text = "\n\n".join(parts)
+    _EXT_CACHE.update(ts=now, text=text)
+    return text
 
 
 def compile_status() -> str:
@@ -516,6 +565,8 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
     scan = render_scan(tree)
     facts = engineering_facts(tree)
     lessons = store.all_lessons(8)
+    ext = external_facts()
+    ext_seg = f"【外部依据（iWiki / 企业微信 / 人工笔记）】\n{ext}\n\n" if ext else ""
     lesson_txt = "\n".join(
         f"- {x['gid']} @ {x['nid']} 目标「{x['intent'][:60]}」被拒"
         + (f"；原因：{x['reason'][:200]}" if x["reason"] else "")
@@ -528,6 +579,7 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
         f"【验收失败教训】\n{lesson_txt}\n\n"
         f"【编译状态】\n{compile_status()}\n\n"
         f"【修复目标与近期尝试】\n{pending_repairs(tree)}\n\n"
+        f"{ext_seg}"
         f"【最近历史动作】（不要重复）\n{hist}\n\n"
         f"请依据【监管职责】判断是否需要维护框架，输出一个动作。"
     )

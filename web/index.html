@@ -338,6 +338,14 @@
               <button class="primary" onclick="saveWorkbuddySupervisor()">应用</button>
             </div>
             <div class="hint" id="cfg-wbsuphint"></div>
+            <div class="hint" style="margin-top:8px">外部依据：iWiki 文档、企业微信文档/聊天整理、人工笔记等作为监管判断的客观事实。命令输出或文件内容二选一/可叠加，留空不注入；TTL 内复用缓存。</div>
+            <div class="feed">
+              <input type="text" id="cfg-extcmd" placeholder="外部依据命令（如 wecom-cli doc ...）" />
+              <input type="text" id="cfg-extfile" placeholder="外部依据文件路径" />
+              <input type="text" id="cfg-extttl" style="max-width:80px" placeholder="TTL秒" />
+              <button class="primary" onclick="saveExternalFacts()">应用</button>
+            </div>
+            <div class="hint" id="cfg-exthint"></div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
             <div class="feed" id="cfg-presets"></div>
           </div>
@@ -1627,6 +1635,10 @@ async function loadConfig() {
   $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
   $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
   $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
+  $("cfg-extcmd").value = r.external_facts_command || "";
+  $("cfg-extfile").value = r.external_facts_file || "";
+  $("cfg-extttl").value = r.external_facts_ttl || "600";
+  extHint(r);
   wbSupHint(r);
   wbHint(r);
   cfgHint(r);
@@ -1659,7 +1671,7 @@ function wbHint(r) {
 async function applyConfig(patch) {
   const r = await api("/api/config/set", patch);
   if (!r.ok) { $("cfg-hint").textContent = r.error; return null; }
-  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r);
+  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r); extHint(r);
   return r;
 }
 function saveWorkspace() {
@@ -1684,6 +1696,17 @@ function wbSupHint(r) {
 function saveWorkbuddySupervisor() {
   return applyConfig({workbuddy_supervisor_command: $("cfg-wbsup").value,
                       workbuddy_supervisor_timeout: $("cfg-wbsuptimeout").value});
+}
+function extHint(r) {
+  const on = r.external_facts_command || r.external_facts_file;
+  $("cfg-exthint").textContent = on
+    ? `外部依据已启用：${r.external_facts_command || '（无命令）'} ${r.external_facts_file || ''}（TTL ${r.external_facts_ttl}s）`
+    : "未启用（不注入外部依据）";
+}
+function saveExternalFacts() {
+  return applyConfig({external_facts_command: $("cfg-extcmd").value,
+                      external_facts_file: $("cfg-extfile").value,
+                      external_facts_ttl: $("cfg-extttl").value});
 }
 
 $("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });
