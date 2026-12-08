@@ -38,7 +38,9 @@ class Goal:
     scope: list[str] = field(default_factory=list)   # 边界（需求者给的硬边界）
     success_criteria: list[str] = field(default_factory=list)  # 可量化建议（由父提供，非硬性）
     origin: str = "requester"   # 谁发起的：requester / model / parent
-    status: str = "pending"     # pending / executed / accepted / rejected
+    status: str = "pending"     # pending / executed / accepted / rejected（执行流程状态）
+    achieved: str = ""          # 承载层达成判据："" / verified / unverified / failed
+    achieved_by: str = ""       # 达成判据来源（可验证事实，不认模型自述）
     result: str = ""            # 子模型执行产出的结果
     clearer: str = ""           # 父模型反哺的"更明确目标表述"（建议，非强制）
 

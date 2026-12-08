@@ -138,6 +138,23 @@ def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
     return False, f"结论自检命中「{hit}」（{kind}）：{head[:300]}"
 
 
+def adjudicate(verify_result, selfcheck) -> tuple[str, str]:
+    """承载层裁决：只认可验证事实，不认模型自述。
+
+    verified   = 有正向硬判据（验收命令 exit=0）且无负向命中 → 可自动 accept
+    unverified = 无正向判据、也无负向命中 → 仍是 executed，待人验收
+    failed     = 自检命中语义失败或验收命令非零退出
+    """
+    if selfcheck is not None:
+        return "failed", "结论自检命中未落地/工具被拒措辞"
+    if verify_result is not None:
+        passed, vout = verify_result
+        if not passed:
+            return "failed", "验收命令 exit!=0"
+        return "verified", "验收命令 exit=0：" + vout.splitlines()[0][:120]
+    return "unverified", "无正向验收判据（verify_command 未配置）"
+
+
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
     """父模型提供量化建议（可量化是一种抽象能力），仅为建议，非硬性指标。"""
     parent = node.parent
@@ -206,11 +223,17 @@ def execute_node(tree: Tree, node_id: str) -> dict:
                 store.add_lesson(gid, node_id, goal.intent,
                                  "结论自检：目标语义未完全落地", cout[:4000])
         goal.status = "executed" if ok else "failed"
+        achieved, achieved_by = adjudicate(v, c)
+        goal.achieved, goal.achieved_by = achieved, achieved_by
+        if achieved == "verified" and ok and store.get_config("auto_accept_verified", "1") == "1":
+            goal.status = "accepted"
+            store.append_progress(gid, f"[自动裁决] 判据齐备 → accepted：{achieved_by[:120]}")
         parent = node.parent
         if ok and parent is not None:
             goal.success_criteria = suggest_criteria(tree, node, goal)
         store.update_goal(gid, status=goal.status, result=goal.result,
-                          success_criteria=goal.success_criteria)
+                          success_criteria=goal.success_criteria,
+                          achieved=goal.achieved, achieved_by=goal.achieved_by)
         store.finish_progress(gid, goal.status)
         try:
             write_result_file(node, goal)

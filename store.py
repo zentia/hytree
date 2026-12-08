@@ -183,6 +183,7 @@ def _node_rows(tree: Tree):
                 "scope": g.scope, "success_criteria": g.success_criteria,
                 "origin": g.origin, "status": g.status, "result": g.result,
                 "clearer": g.clearer,
+                "achieved": g.achieved, "achieved_by": g.achieved_by,
             }
         data = {}
         for k, v in n.data.items():
@@ -225,6 +226,7 @@ def _load_from_conn(conn: sqlite3.Connection) -> Tree:
                 origin=g.get("origin", "requester"),
                 status=g.get("status", "pending"), result=g.get("result", ""),
                 clearer=g.get("clearer", ""),
+                achieved=g.get("achieved", ""), achieved_by=g.get("achieved_by", ""),
             )
         for k, v in json.loads(data_json).items():
             if k == "_abstraction" and isinstance(v, dict):
