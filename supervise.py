@@ -102,6 +102,10 @@ SYSTEM_PROMPT = (
     "或用 tune_brief / tune_rules 把交付物要求写成职责或规范。"
     "不要因为状态是 executed 就认为无需维护，也不要在该事项未处理前选 idle；"
     "已完成的目标不要重复处理。\n"
+    "- 【工具通道状态】是承载层周期性探测的只读事实，标明各工具通道可达/不可达与耗时。"
+    "它是基础设施状态，不是分工，也不是框架维护事项：【绝对禁止】因通道不可达 plant 修复目标，"
+    "也不要用 expand / tune_brief / tune_rules 绕道去『修通道』；通道问题由承载层或人工处理，"
+    "该段不改变【优先做最需维护的一步】的判断顺序。\n"
     "- 【外部依据】是承载层从 iWiki 文档、企业微信文档/聊天整理、人工笔记等来源拉取的客观事实，"
     "与【工程事实】同级：判断节点归属、职责梳理、子分工命名、规范选择时可以引用并注明来源；"
     "与【工程事实】冲突时以【工程事实】为准。不要凭空编造外部文档或聊天内容。\n"
@@ -136,6 +140,37 @@ _FACT_SKIP = {".svn", ".git", "Library", "Temp", "obj", "Logs", "Build", "Builds
 _FACT_CACHE = {"root": "", "ts": 0.0, "text": ""}
 _CHECK_CACHE = {"ts": 0.0, "text": ""}
 _EXT_CACHE = {"ts": 0.0, "text": ""}
+_CHANNEL_CACHE = {"ts": 0.0, "text": ""}
+_CHANNEL_CHECKS = [
+    ("CrashSight MCP", "crashsight_mcp", {"method": "who_am_i", "params": {}}),
+]
+
+
+def channel_status() -> str:
+    """承载层周期性探测工具通道可达性，作为只读客观事实交给监管。
+
+    不依赖模型自觉去"试一下能不能连上"；探测失败只如实标注，不触发任何维护动作。
+    """
+    try:
+        ttl = float(store.get_config("channel_check_interval", "600") or 600)
+    except ValueError:
+        ttl = 600.0
+    now = time.time()
+    if _CHANNEL_CACHE["text"] and now - _CHANNEL_CACHE["ts"] < ttl:
+        return _CHANNEL_CACHE["text"] + "\n（缓存结果，未重新探测）"
+    lines = []
+    for name, tool, args in _CHANNEL_CHECKS:
+        t0 = time.time()
+        try:
+            r = tools.execute(tool, args, {}) or ""
+            bad = r.lstrip().startswith("错误：") or "Authentication required" in r
+            summary = r.replace("\n", " ").strip()[:160]
+            lines.append(f"- [{'不可达' if bad else '可达'}] {name}（{time.time()-t0:.1f}s）：{summary}")
+        except Exception as e:
+            lines.append(f"- [不可达] {name}（{time.time()-t0:.1f}s）：探测异常 {e}")
+    text = "\n".join(lines) or "（无可探测通道）"
+    _CHANNEL_CACHE.update(ts=now, text=text)
+    return text
 
 
 def external_facts() -> str:
@@ -603,6 +638,7 @@ def supervise_step(tree: Tree, run_id: str | None = None, verbose: bool = True) 
     user = (
         f"监管扫描 第 {tick} 步。\n【当前整树结构】\n{scan}\n\n"
         f"【工程事实（工作副本真实目录/模块名）】\n{facts}\n\n"
+        f"【工具通道状态（只读事实）】\n{channel_status()}\n\n"
         f"【验收失败教训】\n{lesson_txt}\n\n"
         f"【编译状态】\n{compile_status()}\n\n"
         f"【修复目标与近期尝试】\n{pending_repairs(tree)}\n\n"
