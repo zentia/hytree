@@ -497,8 +497,11 @@ class Tree:
 
 # --- 人工修改树（不走模型裁决，由显式记录重放保证并发安全） --------------
 
-def apply_tree_op(tree: Tree, op: dict) -> str:
-    """在树对象上应用一条人工操作；返回描述（供 Web 与决策步合并共用）。"""
+def apply_tree_op(tree: Tree, op: dict) -> tuple[str, bool]:
+    """在树对象上应用一条人工操作；返回 (描述, 是否成功)。
+
+    供 Web 与决策步合并共用；失败时 ok=False，前端可据此报错、不写 tree_ops。
+    """
     kind, nid = op.get("op", ""), op.get("node", "")
 
     def is_ancestor(candidate, node):
@@ -512,35 +515,35 @@ def apply_tree_op(tree: Tree, op: dict) -> str:
     if kind == "set_model":
         n = tree.nodes.get(nid)
         if n is None:
-            return f"节点 {nid} 不存在"
+            return f"节点 {nid} 不存在", False
         n.model = op.get("value") or None
-        return f"{nid} 规格 → {n.model or '未指派'}"
+        return f"{nid} 规格 → {n.model or '未指派'}", True
 
     if kind == "set_title":
         n = tree.nodes.get(nid)
         if n is None:
-            return f"节点 {nid} 不存在"
+            return f"节点 {nid} 不存在", False
         value = (op.get("value") or "").strip()
         if value:
             n.data["_title"] = value
         else:
             n.data.pop("_title", None)
-        return f"{nid} 标题 → {value or '（默认 id）'}"
+        return f"{nid} 标题 → {value or '（默认 id）'}", True
 
     if kind == "set_goal":
         n = tree.nodes.get(nid)
         gid, value = op.get("gid", ""), (op.get("value") or "").strip()
         g = n.goals.get(gid) if n else None
         if g is None:
-            return f"目标 {gid} 不存在"
+            return f"目标 {gid} 不存在", False
         if not value:
-            return "目标内容不能为空"
+            return "目标内容不能为空", False
         g.intent = value
-        return f"{gid} 目标已更新"
+        return f"{gid} 目标已更新", True
 
     if kind == "create":
         if not nid or nid in tree.nodes:
-            return f"节点 {nid} 已存在或 id 为空"
+            return f"节点 {nid} 已存在或 id 为空", False
         parent = tree.nodes.get(op.get("parent", ""))
         layer = op.get("layer")
         n = Node(nid, layer=int(layer) if layer is not None else
@@ -551,15 +554,15 @@ def apply_tree_op(tree: Tree, op: dict) -> str:
             parent.children.append(n)
         else:
             tree.roots.append(n)
-        return f"新建 {nid}"
+        return f"新建 {nid}", True
 
     if kind in ("move", "detach"):
         n = tree.nodes.get(nid)
         if n is None:
-            return f"节点 {nid} 不存在"
+            return f"节点 {nid} 不存在", False
         parent = tree.nodes.get(op.get("parent", "")) if kind == "move" else None
         if parent is n or (parent and is_ancestor(n, parent)):
-            return "不能挂到自身或自己的后代下"
+            return "不能挂到自身或自己的后代下", False
         if n.parent is not None and n in n.parent.children:
             n.parent.children.remove(n)
         if n in tree.roots:
@@ -567,12 +570,13 @@ def apply_tree_op(tree: Tree, op: dict) -> str:
         if parent:
             n.parent = parent
             parent.children.append(n)
-            return f"{nid} → 挂到 {parent.node_id}"
+            return f"{nid} → 挂到 {parent.node_id}", True
         n.parent = None
         tree.roots.append(n)
-        return f"{nid} 变为游离根"
+        return f"{nid} 变为游离根", True
 
     if kind == "prune":
-        return tree.prune(nid)
+        msg = tree.prune(nid)
+        return msg, "仍有目标" not in msg and "不存在" not in msg
 
-    return f"未知操作 {kind}"
+    return f"未知操作 {kind}", False

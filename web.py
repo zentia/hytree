@@ -130,10 +130,12 @@ def tree_edit(op: dict) -> dict:
     from decide import next_tree_id
     if op.get("op") == "create" and not op.get("node"):
         op = dict(op, node=next_tree_id(store.load(), "N"))
-    msg = [""]
-    store.mutate(lambda t: msg.__setitem__(0, core.apply_tree_op(t, op)))
-    store.add_tree_op(op)
-    return {"ok": True, "op": op, "msg": msg[0]}
+    out = [("", False)]
+    store.mutate(lambda t: out.__setitem__(0, core.apply_tree_op(t, op)))
+    msg, ok = out[0]
+    if ok:
+        store.add_tree_op(op)
+    return {"ok": ok, "op": op, "msg": msg}
 
 
 def define_rule(rule_id: str, fields: dict) -> dict:
