@@ -129,7 +129,7 @@ P0 验收：`python -u verify_p0.py`（三项：断点续跑、并发 add、API 
 
 消费链：`_apply_assignments` 写 `node.model` 与各节点 `rules` → `executor.execute_goal` 调 `rules.resolve(node)` → `runtime.run(rules_text=..., allowed=...)`。`SYSTEM_TEMPLATE` 只列被允许的工具，规范文本追加到 system，`tools.execute` 之前再次校验工具名，越权调用直接返回错误。父链上没有任何规范开启工具时放开全部工具（保持"发挥最大能力"）。`normalize` 兼容旧缓存里 dict 形态的规格值。
 
-**在 Web 上查看节点引用的规范**：树节点行显示「规范 …」（自身）、「继承 …」（父链）或无规范时的「无规范」标签；「规范目录」区下方「节点引用的规范」逐节点列出自身、继承、有效规范（按权重 `w=`）、开启工具、插件与父节点，并可直接点「改规范」内联修改。明细由 `/api/overview` 的树数据（`rules` / `effective_rules`）与 `/api/rules` 的目录在前端推出，不依赖服务重启；`GET /api/rules` 另返回 `node_detail` 供其它消费者使用。
+**在 Web 上查看节点引用的规范**：直接在**模型树**里索引——树节点行显示「规范 …」（自身）、「继承 …」（父链）或无规范时的「无规范」标签，并有「规范 N ▸」按钮；点击在该节点下展开内联面板，列出自身、继承、父节点、有效规范（按权重 `w=`）、开启工具、插件，并提供「改规范」内联编辑。展开状态保存在前端集合里，轮询重建树后仍保持。明细由 `/api/overview` 的树数据（`rules` / `effective_rules`）与 `/api/rules` 的目录在前端推出，不依赖服务重启；`GET /api/rules` 另返回 `node_detail` 供其它消费者使用。「规范目录」区只负责规范条目本身的新增/编辑/删除。
 
 **父节点优化子规范**：动作集 `tune_rules`（`core.Tree.tune_rules`）让父模型在运转中依据目标本质、父链规范、当前规范与最近执行结果，优化【直接子节点】的规范；只在重心变化、执行失败或出现新证据时使用，不修改自身或其它层级，也不绕过 `effective()` 的父链合并。
 
