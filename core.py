@@ -516,6 +516,28 @@ def apply_tree_op(tree: Tree, op: dict) -> str:
         n.model = op.get("value") or None
         return f"{nid} 规格 → {n.model or '未指派'}"
 
+    if kind == "set_title":
+        n = tree.nodes.get(nid)
+        if n is None:
+            return f"节点 {nid} 不存在"
+        value = (op.get("value") or "").strip()
+        if value:
+            n.data["_title"] = value
+        else:
+            n.data.pop("_title", None)
+        return f"{nid} 标题 → {value or '（默认 id）'}"
+
+    if kind == "set_goal":
+        n = tree.nodes.get(nid)
+        gid, value = op.get("gid", ""), (op.get("value") or "").strip()
+        g = n.goals.get(gid) if n else None
+        if g is None:
+            return f"目标 {gid} 不存在"
+        if not value:
+            return "目标内容不能为空"
+        g.intent = value
+        return f"{gid} 目标已更新"
+
     if kind == "create":
         if not nid or nid in tree.nodes:
             return f"节点 {nid} 已存在或 id 为空"

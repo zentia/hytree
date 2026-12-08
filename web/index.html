@@ -227,7 +227,7 @@
         </div>
         <div class="canvas-menu" id="canvas-menu" style="display:none"></div>
         <div id="link-bar"></div>
-        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；**点击卡片查看详细信息**；空白处右键创建节点，在节点上右键创建其子节点。</div>
+        <div class="hint">空白处拖动画布、滚轮缩放；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；**点击卡片查看详细信息**（可编辑标题与目标）；空白处右键创建节点，在节点上右键创建其子节点。</div>
       </section>
       <section>
         <h2>全部目标 <span class="count" id="goals-count"></span>
@@ -291,6 +291,7 @@ async function api(path, body) {
 const NODE_W = 228, COL = 290, ROW = 150;
 let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
 let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null, _selectedLink = null, _selectedNode = null;
+let _inspectorEdit = null;
 const POS_KEY = "hytree_node_pos", VIEW_KEY = "hytree_canvas_view";
 
 function savedPos() {
@@ -378,7 +379,8 @@ function cardHtml(n) {
   const d = _ruleDetail[n.id] || {};
   let h = `<div class="node-card" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
   h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
-  h += `<div class="head"><span class="nid">${esc(n.id)}</span>
+  h += `<div class="head"><span class="nid">${esc(n.node.title || n.id)}</span>
+    ${n.node.title ? `<span class="tags">${esc(n.id)}</span>` : ""}
     <span class="role">${isParent ? "父" : "子"}</span>
     ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
     ${n.node.category ? `<span class="cat">&lt;${esc(n.node.category)}&gt;</span>` : ""}</div>`;
@@ -615,6 +617,29 @@ async function ctxCreate(parent, x, y) {
   refresh();
 }
 
+function startInspectorEdit(type, gid) {
+  _inspectorEdit = {type, gid};
+  renderInspector();
+}
+
+function cancelInspectorEdit() {
+  _inspectorEdit = null;
+  renderInspector();
+}
+
+async function saveInspectorEdit() {
+  if (!_inspectorEdit || !_selectedNode) return;
+  const value = $("ie-input").value;
+  const body = {op: _inspectorEdit.type === "title" ? "set_title" : "set_goal",
+                node: _selectedNode, value};
+  if (_inspectorEdit.type === "goal") body.gid = _inspectorEdit.gid;
+  const r = await api("/api/tree/edit", body);
+  _inspectorEdit = null;
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已保存" : "保存失败");
+  refresh();
+}
+
 function renderLinkBar() {
   const bar = $("link-bar");
   if (!_selectedLink) { bar.innerHTML = ""; bar.className = ""; return; }
@@ -688,6 +713,7 @@ function selectNode(nid) {
 
 function closeInspector() {
   _selectedNode = null;
+  _inspectorEdit = null;
   const el = $("node-inspector");
   if (el) el.style.display = "none";
   document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
@@ -703,12 +729,23 @@ function renderInspector() {
   let h = `<h3><span class="nid">${esc(n.id)}</span>
     <span class="w">${nd.children && nd.children.length ? "父" : "子"}</span>
     <span class="spacer"></span><button onclick="closeInspector()">×</button></h3>`;
+  h += `<div class="row"><b>标题</b>：${esc(nd.title || n.id)}
+    <button onclick="startInspectorEdit('title','')">编辑</button></div>`;
+  if (_inspectorEdit && _inspectorEdit.type === "title")
+    h += `<div class="feed"><input type="text" id="ie-input" value="${esc(nd.title || "")}"
+      placeholder="留空恢复显示 id" /><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div>`;
   h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
     · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
   h += `<div class="sec"><b>目标（${(nd.goals || []).length}）</b>`;
   h += (nd.goals || []).length ? (nd.goals || []).map(g =>
     `<div class="goal-full">${esc(g.intent)}
-      <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}</div></div>`).join("")
+      <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}
+        <button onclick="startInspectorEdit('goal','${esc(g.gid)}')">编辑</button></div>
+      ${_inspectorEdit && _inspectorEdit.type === "goal" && _inspectorEdit.gid === g.gid
+        ? `<div class="feed"><input type="text" id="ie-input" value="${esc(g.intent)}" />
+           <button class="primary" onclick="saveInspectorEdit()">保存</button>
+           <button onclick="cancelInspectorEdit()">取消</button></div>` : ""}</div>`).join("")
     : '<div class="row">无目标</div>';
   h += `</div><div class="sec"><b>规范（有效 ${eff.length}）</b>`;
   h += eff.length ? eff.map(id => {
