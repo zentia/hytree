@@ -39,10 +39,8 @@ INTERVAL = float(os.environ.get("HYTREE_INTERVAL", "15"))
 SUPERVISE_INTERVAL = float(os.environ.get("HYTREE_SUPERVISE_INTERVAL", "120"))
 
 _lock = threading.Lock()          # 决策锁：保证全局只有一个自主决策在跑
-_events: list[str] = []           # 投喂事件队列（不直接改树，避免与决策 lost update）
-_events_lock = threading.Lock()
 _running = threading.Event()   # 服务运行标志（全程 set，不可用于定时等待）
-_kick: queue.Queue = queue.Queue()   # 唤醒信号：投喂入队 / 停止 时 put 一次
+_kick: queue.Queue = queue.Queue()   # 唤醒信号：停止时 put 一次，让等待立即返回
 _paused = threading.Event()
 _busy = threading.Event()
 _exec_waiting = threading.Event()   # 有手动执行请求在等决策锁：调度线程本轮让路
@@ -64,22 +62,11 @@ def _budget_exceeded() -> bool:
 
 
 def _wait_tick():
-    """等待一个调度周期；收到投喂/停止信号时提前返回。"""
+    """等待一个调度周期；收到停止信号时提前返回。"""
     try:
         _kick.get(timeout=INTERVAL)
     except queue.Empty:
         pass
-
-
-def enqueue(intent: str) -> int:
-    """投喂事件（HTTP /add 与 REPL 共用）。队列由空变非空时唤醒调度器。"""
-    with _events_lock:
-        was_empty = not _events
-        _events.append(intent)
-        n = len(_events)
-    if was_empty:
-        _kick.put(1)
-    return n
 
 
 def stop():
@@ -90,23 +77,6 @@ def stop():
         server.shutdown()
 
 
-def _drain_events():
-    """决策步开始时统一消费投喂事件，落库后再让模型看到最新树。"""
-    with _events_lock:
-        intents = list(_events)
-        _events.clear()
-    if not intents:
-        return 0
-    from protocol import Goal
-    for intent in intents:
-        def do(tree, intent=intent):
-            gid = next_tree_id(tree, "g")
-            tree.plant_goal(Goal(id=gid, intent=intent, origin="requester"),
-                            node_id=next_tree_id(tree, "N"))
-        store.mutate(do)
-    return len(intents)
-
-
 def _step():
     """执行步：消费事件 → 加载最新树 → 执行模型单步（exec/refine/idle）→ 持久化。"""
     if _budget_exceeded():
@@ -115,9 +85,6 @@ def _step():
     with _lock:
         _busy.set()
         try:
-            n = _drain_events()
-            if n:
-                print(f"[events] 消费 {n} 条投喂", flush=True)
             tree = store.load()
             _last["state"] = tree_state_hash(tree)
             r = decide_step(tree, verbose=True)
@@ -171,8 +138,8 @@ def _scheduler():
                 if _due_for_supervise():
                     _supervise_step()
                 else:
-                    # 承载层熔断：执行模型刚判 idle、树状态未变、无投喂事件 → 不重复提问
-                    if (IDLE_SKIP and not _events and _last["action"] in ("idle", "idle_skipped")):
+                    # 承载层熔断：执行模型刚判 idle、树状态未变 → 不重复提问
+                    if (IDLE_SKIP and _last["action"] in ("idle", "idle_skipped")):
                         state = tree_state_hash(store.load())
                         if state == _last["state"]:
                             _steps["skipped"] += 1
@@ -298,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
                 "started": _started, "interval": INTERVAL,
                 "steps": _steps["n"], "skipped": _steps["skipped"],
                 "busy": _busy.is_set(),
-                "pending_events": len(_events), "stats": store.service_stats(),
+                "stats": store.service_stats(),
                 "budget": {"limit": DAILY_LIMIT, "today_calls": store.today_api_calls(),
                            "halted": _budget_halted.is_set()},
             })
@@ -321,16 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw)
         except json.JSONDecodeError:
             body = {}
-        if self.path == "/add":
-            intent = body.get("intent", "")
-            if not intent:
-                self._send({"error": "missing intent"}, 400)
-                return
-            # 只投递事件，立即返回；实际落库由决策步开始时统一消费，
-            # 避免与决策的 store.save 产生 lost update，也不被决策锁阻塞。
-            n = enqueue(intent)
-            self._send({"ok": True, "intent": intent, "queued": n})
-        elif self.path == "/api/tree/edit":
+        if self.path == "/api/tree/edit":
             self._send(web.tree_edit(body))
         elif self.path == "/api/rules/define":
             self._send(web.define_rule(body.get("id", ""), body.get("rule", body)))

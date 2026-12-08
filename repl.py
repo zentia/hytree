@@ -1,7 +1,7 @@
 """
-hytree 交互式会话（REPL）—— 把使用收敛到"投喂 / 看结果 / 验收"三件事。
+hytree 交互式会话（REPL）—— 把使用收敛到"看结果 / 验收 / 维护"几件事。
 
-设计：与常驻服务同进程（服务跑在 daemon 线程），投喂复用 service.enqueue 事件队列，
+设计：与常驻服务同进程（服务跑在 daemon 线程），目标由网页节点设置，
 其余直接读 store / 调 executor，不新增后端能力、不改决策逻辑。
 隐藏端口、curl、命令名与 goal_id。
 """
@@ -17,7 +17,6 @@ import executor
 from decide import render_state
 
 HELP = """命令：
-  直接输入文字   投喂一个目标
   s              状态（树摘要 / 待办 / 待验收 / 今日调用）
   r              查看执行结果与待验收项（带序号）
   a <序号>       验收通过        j <序号>  验收拒绝（回到 pending）
@@ -66,8 +65,7 @@ def cmd_status():
     stats = store.service_stats()
     budget = {"limit": service.DAILY_LIMIT, "today": store.today_api_calls(),
               "halted": service._budget_halted.is_set()}
-    print(f"树 {nodes} 节点 / {parents} 父    待办 {pending}    待验收 {executed}    "
-          f"待消费事件 {len(service._events)}")
+    print(f"树 {nodes} 节点 / {parents} 父    待办 {pending}    待验收 {executed}")
     print(f"今日调用 {budget['today']}/{budget['limit']}"
           f"{'  [异常线已触发]' if budget['halted'] else ''}    "
           f"累计 {stats['steps']} 步 / 平均 {stats['avg_elapsed']}s")
@@ -270,8 +268,7 @@ def main():
         elif cmd in ("l", "log"):
             cmd_log()
         else:
-            n = service.enqueue(line)
-            print(f"已投喂（队列 {n} 条）：{line}")
+            print(f"未知命令：{line}（目标请在网页节点详情里设置；输入 h 看帮助）")
     service.stop()
     print("服务已停止")
 

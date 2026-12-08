@@ -74,7 +74,6 @@ def overview(tree, service) -> dict:
         "paused": service._paused.is_set(),
         "busy": service._busy.is_set(),
         "interval": service.INTERVAL,
-        "pending_events": len(service._events),
         "budget": {"limit": service.DAILY_LIMIT,
                    "today": store.today_api_calls(),
                    "halted": service._budget_halted.is_set()},

@@ -353,23 +353,12 @@
             <div class="feed" id="cfg-presets"></div>
           </div>
         </section>
-        <section data-sec="feed">
-          <div class="sec-head" onclick="toggleSection('feed')"><span class="caret" id="caret-feed">▾</span>投喂目标</div>
-          <div class="sec-body">
-          <div class="feed">
-            <input type="text" id="intent" placeholder="输入自然语言目标，回车投喂" />
-            <button class="primary" onclick="addGoal()">投喂</button>
-          </div>
-          <div class="hint" id="feed-hint">事件入队，由下一个决策步统一消费落库。</div>
-          <div class="hint" id="exec-hint"></div>
-          </div>
-        </section>
         <section data-sec="goals">
           <div class="sec-head" onclick="toggleSection('goals')"><span class="caret" id="caret-goals">▾</span>全部目标 <span class="count" id="goals-count"></span>
             <span class="spacer"></span>
             <button class="primary" id="exec-all" onclick="event.stopPropagation();execAll(this)">执行全部待办</button>
           </div>
-          <div class="sec-body"><ul class="items" id="goals"></ul></div>
+          <div class="sec-body"><div class="hint" id="exec-hint"></div><ul class="items" id="goals"></ul></div>
         </section>
         <section data-sec="waiting">
           <div class="sec-head" onclick="toggleSection('waiting')"><span class="caret" id="caret-waiting">▾</span>待验收 <span class="count" id="wait-count"></span></div>
@@ -1408,7 +1397,7 @@ async function refresh(force = false) {
       (o.busy ? "决策中" : "运行中"));
     badge.className = "badge " + (b.halted ? "halt" : "live");
     $("updated").textContent = "更新于 " + new Date().toLocaleTimeString();
-    $("feed-hint").textContent = `事件入队，由下一个决策步消费。待消费 ${o.pending_events} 条 · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
+    $("updated").textContent = `更新于 ${new Date().toLocaleTimeString()} · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
     const h = treeHash(o.tree || []);
     if (force || h !== _treeHash) {
       _treeHash = h;
@@ -1452,15 +1441,6 @@ async function refresh(force = false) {
       refresh(f);
     }
   }
-}
-
-async function addGoal() {
-  const el = $("intent"), v = el.value.trim();
-  if (!v) return;
-  el.value = "";
-  const r = await api("/add", {intent: v});
-  $("feed-hint").textContent = r.ok ? `已投喂（队列 ${r.queued} 条）：${v}` : "投喂失败";
-  setTimeout(refresh, 600);
 }
 
 async function verdict(gid, action, btn) {
@@ -1714,7 +1694,6 @@ function saveExternalFacts() {
                       external_facts_ttl: $("cfg-extttl").value});
 }
 
-$("intent").addEventListener("keydown", e => { if (e.key === "Enter") addGoal(); });
 // 恢复侧边栏状态（默认收起）
 if (localStorage.getItem("hytree_sidebar") === "1") {
   $("sidebar").classList.add("open");
