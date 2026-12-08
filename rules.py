@@ -88,6 +88,18 @@ SEED_RULES = {
                 "pipeline_client.py 查流水线，pipeline_generate_client.py get-version 读编排、"
                 "save-draft 改草稿；鉴权已在该 skill 的 config.json，无需 token。",
     },
+    "connect_crashsight": {
+        "alias": "CrashSight 数据通道",
+        "weight": 0.9,
+        "text": "允许通过 CrashSight MCP 只读查询各平台崩溃/卡死/卡顿数据与趋势；"
+                "取数后必须注明平台、时间范围与数据来源，不得编造监控数值。",
+        "hint": "用 crashsight_mcp 工具，method 为 MCP 工具名、params 为其参数。"
+                "常用：who_am_i 验连通；get_app_info_list 取应用与 platformId；"
+                "get_daily_trend / get_top_issue_daily 看趋势；query_crash_list 查上报；"
+                "fetch_last_crash_detail_in_issue 看详情。"
+                "platformId：1=Android，2=iOS，10=PC，20=Linux，40=Harmony。",
+        "tools": ["crashsight_mcp"],
+    },
     "skill_self_test": {
         "alias": "落地后自测",
         "weight": 0.9,

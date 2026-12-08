@@ -11,6 +11,7 @@ hytree 工具注册表（承载基础设施层）—— 子模型执行体可调
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -141,6 +142,50 @@ def _delegate(args: dict, ctx: dict) -> str:
         return f"错误：子 agent 执行失败 {e}"
 
 
+def _crashsight_mcp(args: dict, ctx: dict) -> str:
+    """调用 CrashSight MCP 的 tools/call，鉴权走本机已配置的 csk_ token。"""
+    method = (args.get("method") or "").strip()
+    if not method:
+        return "错误：method 必填（CrashSight MCP 工具名）"
+    params = args.get("params") or {}
+    if not isinstance(params, dict):
+        return "错误：params 必须是对象"
+    key = store.get_config("crashsight_api_key", "").strip()
+    if not key:
+        try:
+            cfg = json.loads((Path.home() / ".workbuddy" / "mcp.json")
+                             .read_text(encoding="utf-8"))
+            key = cfg["mcpServers"]["crashsight"]["headers"]["X-CSMCP-API-KEY"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return "错误：未配置 crashsight_api_key 且本机 mcp.json 不可读"
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": method, "arguments": params}}).encode()
+    req = urllib.request.Request("https://crashsight.qq.com/mcp", data=payload,
+                                 headers={"Content-Type": "application/json",
+                                          "Accept": "application/json, text/event-stream",
+                                          "X-CSMCP-API-KEY": key})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            raw = r.read(MAX_OUTPUT * 2).decode("utf-8", errors="replace")
+    except Exception as e:
+        return f"错误：CrashSight MCP 调用失败 {e}"
+    body = raw
+    if body.lstrip().startswith(("data:", "event:")):
+        for line in body.splitlines():
+            if line.startswith("data:"):
+                body = line[5:].strip()
+                break
+    try:
+        d = json.loads(body)
+        if "error" in d:
+            return "错误：" + json.dumps(d["error"], ensure_ascii=False)[:1000]
+        content = d.get("result", {}).get("content", [])
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
+        return (text or json.dumps(d.get("result"), ensure_ascii=False))[:MAX_OUTPUT]
+    except ValueError:
+        return raw[:MAX_OUTPUT]
+
+
 REGISTRY = {
     "run_command": {"fn": _run_command, "desc": "在 workspace 内执行命令（有超时）",
                     "args": "command: string"},
@@ -151,6 +196,9 @@ REGISTRY = {
     "http_get": {"fn": _http_get, "desc": "发起只读 HTTP GET", "args": "url: string"},
     "delegate": {"fn": _delegate, "desc": "派发子需求给独立子 agent",
                  "args": "task: string, spec?: hy4|hy4-flash"},
+    "crashsight_mcp": {"fn": _crashsight_mcp,
+                       "desc": "调用 CrashSight MCP 工具查询崩溃/卡死数据（只读）",
+                       "args": "method: string, params?: object"},
 }
 
 
