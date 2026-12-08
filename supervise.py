@@ -82,8 +82,10 @@ SYSTEM_PROMPT = (
     "不要因为【最近历史动作】里出现过 plant 就推断已经派发过。该段为（无）且【编译状态】为 FAIL 时，"
     "必须 plant，不得选 idle。\n"
     "- 该段里已有 [failed] 的同类尝试时：若【编译状态】未变化且没有新的修复策略，"
-    "不要简单重复 plant，应优先 tune_rules / tune_brief 改规范或职责、或换归属节点；"
-    "确需重派时 intent 必须写清上次失败原因与本次策略差异。\n"
+    "不要简单重复 plant；确需重派时 intent 必须写清上次失败原因与本次策略差异。\n"
+    "- 标有 [熔断] 的节点表示承载层已禁止自动维护：不要对它 plant / tune_rules / tune_brief，"
+    "也不要为了绕过熔断去 expand 或换节点重复派发同一编译错误。此时选 idle，"
+    "让人工先修复编译根因或清理失败目标。\n"
     "- 【编译状态】为 FAIL 时，这是最优先的维护事项：必须立刻用 plant 在【最相关的叶子节点】"
     "（render_scan 里标 [叶] 的节点）下派发一个修复目标。依据错误里的文件路径/模块名，"
     "优先按【工程事实】里的包/模块路径精确匹配节点代码锚点；找不到明确归属的节点时，"
@@ -218,6 +220,36 @@ def engineering_facts(tree: Tree) -> str:
     return text
 
 
+REPAIR_FAIL_LIMIT = 3
+
+
+def failure_counts(tree: Tree) -> dict[str, int]:
+    """每节点已失败的修复类目标数，用于承载层熔断。"""
+    marks = ("修复", "编译错误", "CS0", "验证 exit")
+    out: dict[str, int] = {}
+    for node in tree.nodes.values():
+        n = 0
+        for gid, g in node.goals.items():
+            if gid.startswith("_") or g.status != "failed":
+                continue
+            if g.origin == "supervisor" or any(k in g.intent for k in marks):
+                n += 1
+        if n:
+            out[node.node_id] = n
+    return out
+
+
+def repair_limit() -> int:
+    try:
+        return max(1, int(store.get_config("repair_fail_limit", "") or REPAIR_FAIL_LIMIT))
+    except ValueError:
+        return REPAIR_FAIL_LIMIT
+
+
+def is_fused(tree: Tree, nid: str) -> bool:
+    return failure_counts(tree).get(nid, 0) >= repair_limit()
+
+
 def pending_repairs(tree: Tree) -> str:
     """承载层客观事实：树上修复类目标的状态与近期失败尝试。
 
@@ -226,6 +258,8 @@ def pending_repairs(tree: Tree) -> str:
     """
     out = []
     marks = ("修复", "编译错误", "CS0", "验证 exit")
+    fused_counts = failure_counts(tree)
+    limit = repair_limit()
     for node in tree.nodes.values():
         for gid, g in node.goals.items():
             if gid.startswith("_") or g.status not in ("pending", "failed", "executed"):
@@ -233,7 +267,8 @@ def pending_repairs(tree: Tree) -> str:
             if g.origin != "supervisor" and not any(k in g.intent for k in marks):
                 continue
             label = f"{g.id} @ {node.node_id}({node.data.get('_title', '')})"
-            line = f"- [{g.status}] {label}：{g.intent[:120]}"
+            fused = fused_counts.get(node.node_id, 0) >= limit
+            line = f"- [{g.status}]{'[熔断]' if fused else ''} {label}：{g.intent[:120]}"
             if g.status == "failed" and g.result:
                 line += "；上次结论：" + g.result.split("[工具轨迹]")[0].strip()[:100]
             out.append(line)
@@ -380,6 +415,8 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
     if kind == "tune_rules":
         nid = action.get("node")
         if nid in tree.nodes:
+            if is_fused(tree, nid):
+                return f"tune_rules 熔断：{nid} 已有 {failure_counts(tree)[nid]} 个失败修复目标，先处理根因"
             return f"监管：{tree.tune_rules(tree.nodes[nid])}"
         return f"tune_rules 无效：{nid} 不存在"
 
@@ -419,6 +456,9 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
             return f"plant 无效：{nid} 不存在（node 应为 N 开头的节点 id）"
         if node.children:
             return f"plant 拒绝：{nid} 是父节点，修复目标必须挂在叶子节点"
+        if is_fused(tree, nid):
+            return (f"plant 熔断：{nid} 已有 {failure_counts(tree)[nid]} 个失败修复目标，"
+                    "承载层禁止再自动派发；需人工修复根因或清理失败目标")
         for g in node.goals.values():
             if g.id.startswith("_") or g.status not in ("pending", "failed"):
                 continue
@@ -437,6 +477,8 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
             return f"tune_brief 无效：{nid} 不存在"
         if not brief:
             return f"tune_brief 无效：brief 为空"
+        if is_fused(tree, nid):
+            return f"tune_brief 熔断：{nid} 已有 {failure_counts(tree)[nid]} 个失败修复目标，先处理根因"
         node = tree.nodes[nid]
         # 承载层硬防护：人工搭建的节点，已有职责说明时监管不得覆盖。
         # 人工节点的 title/brief 是人工语义，模型凭想象改写会张冠李戴（如把「合线」改成「崩溃排查」）。
