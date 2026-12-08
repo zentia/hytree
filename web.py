@@ -102,7 +102,8 @@ def all_goals(tree=None) -> list[dict]:
 
 def catalog() -> dict:
     return {"rules": [{"id": k, "weight": v["weight"], "text": v["text"],
-                       "tools": v.get("tools", []), "hint": v.get("hint", "")}
+                       "tools": v.get("tools", []), "hint": v.get("hint", ""),
+                       "plugin": v.get("plugin", "")}
                       for k, v in rules.RULES.items()],
             "nodes": {nid: n.rules for nid, n in store.load().nodes.items()}}
 

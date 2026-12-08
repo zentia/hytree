@@ -14,6 +14,13 @@ hytree 规范目录 —— 唯一的节点能力抽象。
 
 from __future__ import annotations
 
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+DOCS_DIR = Path(os.environ.get("HYTREE_DOCS") or (Path(__file__).parent / "doc" / "landing"))
+
 RULES = {
     # --- 纯约束型 ---
     "evidence_only": {
@@ -76,6 +83,14 @@ RULES = {
         "hint": "只读 GET 取证，不要编造未取到的内容。",
         "tools": ["http_get", "read_file"],
     },
+    # --- 插件型（规范声明承载层后处理） ---
+    "plugin_landing_doc": {
+        "weight": 0.65,
+        "text": "最终结论必须落成一份可查阅的 Markdown 文档，并在结论中给出文件路径。",
+        "hint": "结论按「目标 / 环境事实 / 结论等级 / 证据 / 待验证项」组织；具体落盘由承载层插件完成。",
+        "tools": ["write_file"],
+        "plugin": "write_doc",
+    },
 }
 
 ALL_TOOLS = sorted({t for r in RULES.values() for t in r.get("tools", [])})
@@ -124,8 +139,8 @@ def effective(node, inherited: list[str] | None = None) -> list[dict]:
     return [dict(RULES[x], id=x) for x in sorted(ids, key=lambda x: -RULES[x]["weight"])]
 
 
-def resolve(node, inherited: list[str] | None = None) -> tuple[str, list[str]]:
-    """返回 (注入 system 的规范文本, 允许的工具名)。"""
+def resolve(node, inherited: list[str] | None = None) -> tuple[str, list[str], list[str]]:
+    """返回 (注入 system 的规范文本, 允许的工具名, 启用的插件)。"""
     items = effective(node, inherited)
     lines = []
     for it in items:
@@ -133,4 +148,23 @@ def resolve(node, inherited: list[str] | None = None) -> tuple[str, list[str]]:
         if it.get("hint"):
             lines.append(f"  操作提示：{it['hint']}")
     tools = sorted({t for it in items for t in it.get("tools", [])})
-    return "\n".join(lines), (tools or ALL_TOOLS)
+    plugins = [it["plugin"] for it in items if it.get("plugin")]
+    return "\n".join(lines), (tools or ALL_TOOLS), plugins
+
+
+def write_landing_doc(content: str, goal: str, model: str = "",
+                      rule_ids: list[str] | None = None) -> str:
+    """插件 write_doc：把结论落到 HYTREE_DOCS（默认 doc/landing/）。
+
+    路径由承载层生成、文件名净化，不经过模型的受限工具通道。
+    """
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^\w\u4e00-\u9fff-]", "_", goal[:40]).strip("_") or "结论"
+    path = DOCS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{safe}.md"
+    head = (f"# {goal}\n\n"
+            f"- 时间：{datetime.now().isoformat(timespec='seconds')}\n"
+            f"- 执行规格：{model or '未指派'}\n"
+            f"- 有效规范：{', '.join(rule_ids or []) or '（无）'}\n"
+            f"- 结论等级：待验收（由发起方判定）\n\n---\n\n")
+    path.write_text(head + content, encoding="utf-8")
+    return str(path)

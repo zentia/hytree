@@ -15,6 +15,7 @@ import json
 import os
 from hunyuan import child_client
 import tools
+import rules
 
 MAX_STEPS = int(os.environ.get("HYTREE_MAX_STEPS", "6"))
 
@@ -57,7 +58,8 @@ def _parse(raw: str) -> dict | None:
 def run(goal: str, model: str, scope: list[str] | None = None,
         max_steps: int = MAX_STEPS, verbose: bool = False,
         clearer: str = "", rules_text: str = "",
-        allowed: list[str] | None = None) -> tuple[str, list[str], bool]:
+        allowed: list[str] | None = None, plugins: list[str] | None = None,
+        rule_ids: list[str] | None = None) -> tuple[str, list[str], bool]:
     """执行一个目标，返回 (最终结论, 工具轨迹, 是否正常完成)。
 
     model 由父模型指派的规格决定（唯一的决定权在这里被消费）。
@@ -73,13 +75,23 @@ def run(goal: str, model: str, scope: list[str] | None = None,
                                    cmd_timeout=tools.COMMAND_TIMEOUT)
     if rules_text:
         system += "\n\n【本次规范】\n" + rules_text
+
+    trace: list[str] = []
+
+    def emit(content, ok):
+        # 规范声明的插件在承载层执行，不依赖模型自觉
+        if "write_doc" in (plugins or []) and content:
+            path = rules.write_landing_doc(content, goal, model, rule_ids)
+            trace.append(f"[插件] 落地文档 → {path}")
+            content += f"\n\n落地文档：{path}"
+        return content, trace, ok
+
     history = [f"目标：{goal}"]
     if scope:
         history.append(f"边界：{scope}")
     if clearer:
         # 父模型反哺的建议；父无强制力，采纳权在子模型
         history.append(f"父模型建议的更明确目标表述（仅供参考，采纳权在你）：{clearer}")
-    trace: list[str] = []
 
     for step in range(1, max_steps + 1):
         user = "\n\n".join(history)
@@ -89,11 +101,11 @@ def run(goal: str, model: str, scope: list[str] | None = None,
             # 模型没按协议输出 → 视为直接给出最终答案
             if verbose:
                 print(f"  [step {step}] 非协议输出，作为最终答案")
-            return raw, trace, True
+            return emit(raw, True)
         if action.get("action") == "final":
             if verbose:
                 print(f"  [step {step}] final")
-            return action.get("content", ""), trace, True
+            return emit(action.get("content", ""), True)
         name = action.get("tool", "")
         args = action.get("args") or {}
         if name not in allowed:
@@ -117,7 +129,7 @@ def run(goal: str, model: str, scope: list[str] | None = None,
     action = _parse(raw)
     trace.append("[收尾] 工具轮数用尽，基于已有信息综合")
     if action is None:
-        return raw, trace, True
+        return emit(raw, True)
     if action.get("action") == "final":
-        return action.get("content", ""), trace, True
-    return "工具轮数用尽后模型仍尝试调用工具，未能给出最终结论", trace, False
+        return emit(action.get("content", ""), True)
+    return emit("工具轮数用尽后模型仍尝试调用工具，未能给出最终结论", False)

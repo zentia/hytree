@@ -28,9 +28,10 @@ def execute_goal(node: Node, goal: Goal) -> tuple[str, list[str], bool]:
 
     走 runtime 的 tool-use 循环；父模型指派的规格在这里被真正消费。
     """
-    text, allowed = rules.resolve(node)
+    text, allowed, plugins = rules.resolve(node)
     return runtime.run(goal.intent, node.model, goal.scope, clearer=goal.clearer,
-                       rules_text=text, allowed=allowed)
+                       rules_text=text, allowed=allowed, plugins=plugins,
+                       rule_ids=[x["id"] for x in rules.effective(node)])
 
 
 def suggest_criteria(tree: Tree, node: Node, goal: Goal) -> list[str]:
