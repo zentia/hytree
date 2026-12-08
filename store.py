@@ -12,15 +12,33 @@ hytree 持久化（P0）—— SQLite 事务存储，让树的状态跨进程/�
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sqlite3
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from protocol import Abstraction, AdviceLevel, Goal, Node
+
+
+def readonly_retry(fn):
+    """Windows 下多进程打开同一库时，纯读查询偶尔报 readonly/locked，短暂重试即可。"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        for i in range(3):
+            try:
+                return fn(*args, **kwargs)
+            except sqlite3.OperationalError as e:
+                msg = str(e).lower()
+                if i == 2 or ("readonly" not in msg and "locked" not in msg):
+                    raise
+                time.sleep(0.05 * (i + 1))
+    return wrapper
+
 
 DB_PATH = Path(os.environ.get("HYTREE_DB") or (Path(__file__).parent / "hytree.db"))
 LEGACY_JSON = Path(__file__).parent / "tree.json"
@@ -239,6 +257,7 @@ def save(tree: Tree, path: Path | None = None):
         conn.close()
 
 
+@readonly_retry
 def load(path: Path | None = None) -> Tree:
     conn = _connect()
     try:
@@ -426,6 +445,7 @@ def add_lesson(gid: str, nid: str, intent: str, reason: str, result: str):
         conn.close()
 
 
+@readonly_retry
 def lessons_for(nid: str, limit: int = 3) -> list[dict]:
     conn = _connect()
     try:
@@ -437,6 +457,7 @@ def lessons_for(nid: str, limit: int = 3) -> list[dict]:
         conn.close()
 
 
+@readonly_retry
 def all_lessons(limit: int = 10) -> list[dict]:
     conn = _connect()
     try:
@@ -448,6 +469,7 @@ def all_lessons(limit: int = 10) -> list[dict]:
         conn.close()
 
 
+@readonly_retry
 def find_goal(gid: str) -> dict | None:
     conn = _connect()
     try:
@@ -521,6 +543,7 @@ def recover_progress() -> int:
         conn.close()
 
 
+@readonly_retry
 def get_progress() -> list[dict]:
     conn = _connect()
     try:
@@ -533,6 +556,7 @@ def get_progress() -> list[dict]:
         conn.close()
 
 
+@readonly_retry
 def get_config(key: str, default: str = "") -> str:
     conn = _connect()
     try:
@@ -552,6 +576,7 @@ def set_config(key: str, value: str) -> bool:
         conn.close()
 
 
+@readonly_retry
 def load_rule_catalog() -> dict:
     """规范目录以 SQLite 为唯一真值源。"""
     conn = _connect()
