@@ -3,6 +3,16 @@
 | 脚本 | 用途 | 输入 | 输出 |
 |---|---|---|---|
 | `export_trajectories.py` | 导出「状态/动作/后果/达成」轨迹样本，做脏标签清洗与固定回归集 | `service_log` / `exec_progress` / `nodes.goals` / `goal_lessons`（只读） | `data/trajectories_v1.jsonl`、`data/trajectories_v1_dirty.jsonl`、`data/regression_set_v1.jsonl` |
+| `recover_cli_conclusion.py` | 从 CodeBuddy Code CLI 会话 jsonl 回收指定时刻前最后一条 assistant 结论，用于超时取证 | `~/.codebuddy/projects/<slug>/<sessionId>.jsonl`、`~/.codebuddy/sessions/<pid>.json`（只读） | stdout 打印回收文本与时刻；找不到退出码 1 |
+
+`recover_cli_conclusion.py` 用法：
+
+```
+C:/Python314/python.exe scripts/recover_cli_conclusion.py --pid 38752 --before "2026-12-09 11:09:00" --limit 4000
+```
+
+未给 `--session` 时由 `--pid` 从 sessions 文件读 sessionId；已用 g19 真实事故数据验证（回收到 11:08:39 的完整结论 2036 字）。
+
 
 用法：
 

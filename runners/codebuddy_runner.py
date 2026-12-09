@@ -97,7 +97,8 @@ def main():
     if not within_root():
         emit(f"runner 工作目录越界：{os.getcwd()} 不在 {cb_root()} 下，拒绝执行", [], False)
         return
-    cmd = ["codebuddy", "-p", "--output-format", "json"]
+    # stream-json 逐行输出 assistant 消息，超时时可抢救已完成的部分结论
+    cmd = ["codebuddy", "-p"]
     add_dir = os.environ.get("HYTREE_CB_ADD_DIR", cb_root()).strip()
     if add_dir:
         cmd += ["--add-dir", add_dir]
@@ -113,6 +114,8 @@ def main():
     # 额外参数默认 bypassPermissions；显式设置 HYTREE_CB_EXTRA_ARGS 覆盖，设空串关闭放行
     extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "--permission-mode bypassPermissions").strip()
     extra_parts = shlex.split(extra)
+    if "--output-format" not in extra_parts:
+        cmd += ["--output-format", "stream-json"]
     model = os.environ.get("HYTREE_CB_MODEL", "").strip()
     if model and "--model" not in extra_parts:
         cmd += ["--model", model]
@@ -139,6 +142,7 @@ def main():
         timeout = 900.0
     p = None
     out_lines, err_lines = [], []
+    state = {"result": "", "assistant": "", "is_error": False}
     try:
         p = subprocess.Popen(subprocess.list2cmdline(cmd), shell=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -148,6 +152,18 @@ def main():
         def drain(stream, sink):
             for line in iter(stream.readline, ""):
                 sink.append(line)
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("type") == "assistant":
+                    parts = [c.get("text") or "" for c in (d.get("message", {}).get("content") or [])
+                             if isinstance(c, dict) and c.get("type") == "text"]
+                    if parts:
+                        state["assistant"] = "\n".join(parts)
+                elif d.get("type") == "result":
+                    state["result"] = str(d.get("result") or "")
+                    state["is_error"] = bool(d.get("is_error"))
         th_out = threading.Thread(target=drain, args=(p.stdout, out_lines), daemon=True)
         th_err = threading.Thread(target=drain, args=(p.stderr, err_lines), daemon=True)
         th_out.start()
@@ -157,7 +173,11 @@ def main():
         while p.poll() is None:
             if time.time() - t0 > timeout:
                 p.kill()
-                emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
+                tail = state["assistant"] or state["result"]
+                msg = f"codebuddy 无头执行超时（{timeout}s）"
+                if tail:
+                    msg += "\n\n[超时前部分结论]\n" + tail[:4000]
+                emit(msg, [], False)
                 return
             if time.time() - last >= 15:
                 print(f"__STEP__ CLI 仍在运行（{int(time.time() - t0)}s）", flush=True)
@@ -184,21 +204,8 @@ def main():
     if "Authentication required" in out or "Authentication required" in err:
         emit("codebuddy 未登录：请先在终端执行 /login，再启用 workbuddy_cli 后端", [], False)
         return
-    text = out
-    failed = False
-    try:
-        data = json.loads(out)
-        if isinstance(data, dict):
-            text = str(data.get("result") or data.get("content") or data.get("text") or out)
-        elif isinstance(data, list):
-            for m in data:
-                if not isinstance(m, dict):
-                    continue
-                if m.get("type") == "result":
-                    text = str(m.get("result") or text)
-                    failed = bool(m.get("is_error"))
-    except (ValueError, TypeError):
-        pass
+    text = state["result"] or state["assistant"] or out
+    failed = state["is_error"]
     ok = p.returncode == 0 and bool(text) and not failed
     emit(text or (err or "codebuddy 无输出"), ["[runner] codebuddy -p 完成"], ok)
 
