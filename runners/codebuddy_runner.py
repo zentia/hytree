@@ -149,23 +149,36 @@ def main():
                              stderr=subprocess.PIPE, text=True, env=child_env())
         p.stdin.write(build_prompt(ctx))
         p.stdin.close()
-        def drain(stream, sink):
+        def drain(stream, sink, report=True):
             for line in iter(stream.readline, ""):
                 sink.append(line)
+                if not report:
+                    continue
                 try:
                     d = json.loads(line)
                 except ValueError:
                     continue
                 if d.get("type") == "assistant":
-                    parts = [c.get("text") or "" for c in (d.get("message", {}).get("content") or [])
-                             if isinstance(c, dict) and c.get("type") == "text"]
+                    content = d.get("message", {}).get("content") or []
+                    parts, calls = [], []
+                    for c in content:
+                        if not isinstance(c, dict):
+                            continue
+                        if c.get("type") == "text" and c.get("text"):
+                            parts.append(c["text"])
+                        elif c.get("type") == "tool_use":
+                            arg = json.dumps(c.get("input") or {}, ensure_ascii=False)[:120]
+                            calls.append(f"{c.get('name') or '?'}({arg})")
                     if parts:
                         state["assistant"] = "\n".join(parts)
+                        print("__STEP__ CLI: " + " ".join(parts)[:300].replace("\n", " "), flush=True)
+                    for call in calls:
+                        print("__STEP__ CLI 调用 " + call, flush=True)
                 elif d.get("type") == "result":
                     state["result"] = str(d.get("result") or "")
                     state["is_error"] = bool(d.get("is_error"))
         th_out = threading.Thread(target=drain, args=(p.stdout, out_lines), daemon=True)
-        th_err = threading.Thread(target=drain, args=(p.stderr, err_lines), daemon=True)
+        th_err = threading.Thread(target=drain, args=(p.stderr, err_lines, False), daemon=True)
         th_out.start()
         th_err.start()
         t0 = time.time()
