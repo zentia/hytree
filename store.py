@@ -460,6 +460,21 @@ def lessons_for(nid: str, limit: int = 3) -> list[dict]:
 
 
 @readonly_retry
+def lesson_reasons(limit: int = 200) -> dict[str, list[str]]:
+    """按 gid 汇总非空拒绝原因/教训，供前端详情面板展示。"""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT gid, reason FROM goal_lessons "
+                            "WHERE reason IS NOT NULL AND reason != '' "
+                            "ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+    finally:
+        conn.close()
+    out: dict[str, list[str]] = {}
+    for gid, reason in rows:
+        out.setdefault(gid, []).append(reason[:200])
+    return out
+
+
 def all_lessons(limit: int = 10) -> list[dict]:
     conn = _connect()
     try:

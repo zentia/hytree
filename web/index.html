@@ -1228,7 +1228,10 @@ function renderInspector() {
     h += `<div class="edit-box"><textarea id="ie-input" rows="3" placeholder="输入目标内容"></textarea>
       <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
       <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
-  h += (nd.goals || []).length ? (nd.goals || []).map(g => {
+  const STATUS_RANK = {running: 0, pending: 1, failed: 2, executed: 3, accepted: 4};
+  const sortedGoals = [...(nd.goals || [])].sort(
+    (a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9));
+  h += sortedGoals.length ? sortedGoals.map(g => {
     const hasProgress = g.conclusion || g.trace;
     const showProgress = _goalProgress.has(g.gid);
     const liveSteps = g.status === "running"
@@ -1259,6 +1262,8 @@ function renderInspector() {
         <div class="progress-body">请求已发出，等待监管/决策步释放决策锁；开始执行后这里会逐步显示工具轨迹。</div></div>` : ""}
       ${g.status === "running" ? `<div class="progress-sec"><div class="progress-label">执行中 · 实时轨迹（${liveSteps.length} 步）</div>
         <div class="progress-body mono">${esc(liveSteps.join("\n") || "等待模型第一次工具调用…")}</div></div>` : ""}
+      ${(g.lessons || []).length ? `<div class="progress-sec"><div class="progress-label">验收教训 / 拒绝原因</div>
+        <div class="tags">${g.lessons.map(x => `· ${esc(x)}`).join("<br>")}</div></div>` : ""}
       ${g.status === "executed" ? `<div class="progress-sec"><div class="progress-label">待验收</div>
         <input type="text" id="lr-${esc(g.gid)}" style="width:100%;margin-top:5px;font-size:11px;padding:4px 6px"
           placeholder="验收失败原因（可选，会作为后续执行的教训）" />
@@ -1704,7 +1709,9 @@ async function reExecGoal(gid, nid, btn) {
   if (_executing) return;
   btn.disabled = true;
   try {
-    const r = await api("/api/verdict", {gid, action: "reject"});
+    const box = $("lr-" + gid);
+    const reason = box ? box.value.trim() : "";
+    const r = await api("/api/verdict", {gid, action: "reject", reason});
     if (!r.ok) { $("exec-hint").className = "hint err";
       $("exec-hint").textContent = `${gid} 状态不允许重新执行`; return; }
     await runExec({node: nid}, nid, btn);

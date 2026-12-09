@@ -16,6 +16,7 @@ import tools
 
 def tree_payload(tree) -> list[dict]:
     """按根递归输出结构化树，供前端嵌套渲染。"""
+    les = store.lesson_reasons()
     def _split_result(result: str) -> tuple[str, str]:
         """把 goal.result 拆成 (最终结论, 工具轨迹)。工具轨迹以 [工具轨迹] 标记分隔。"""
         if not result:
@@ -36,6 +37,7 @@ def tree_payload(tree) -> list[dict]:
             goals.append({
                 "gid": gid, "intent": g.intent, "status": g.status,
                 "clearer": bool(g.clearer),
+                "lessons": les.get(gid, []),
                 "conclusion": conclusion, "trace": trace,
             })
         return {
