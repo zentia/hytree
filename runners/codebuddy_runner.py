@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 # 宿主注入到 WorkBuddy 会话的开关会让独立 CLI 不读自己的登录凭据
 STRIP_ENV = ("CODEBUDDY_CREDENTIALS_IN_MEMORY", "CODEBUDDY_API_KEY_DISABLED",
@@ -129,26 +130,57 @@ def main():
              [], False)
         return
     cmd[0] = exe
-    # prompt 走 stdin，避免 Windows 命令行 8191 字符上限与引号转义问题
+    # prompt 走 stdin，避免 Windows 命令行 8191 字符上限与引号转义问题；
+    # CLI 结束前不写 stdout，故用线程读流、主线程定期输出心跳，让承载层能看到进度。
+    import threading
     try:
         timeout = float(os.environ.get("HYTREE_CB_TIMEOUT", "900"))
-        p = subprocess.run(subprocess.list2cmdline(cmd), shell=True,
-                           input=build_prompt(ctx), capture_output=True,
-                           text=True, timeout=timeout, env=child_env())
-    except subprocess.TimeoutExpired:
-        emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
-        return
+    except ValueError:
+        timeout = 900.0
+    p = None
+    out_lines, err_lines = [], []
+    try:
+        p = subprocess.Popen(subprocess.list2cmdline(cmd), shell=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=child_env())
+        p.stdin.write(build_prompt(ctx))
+        p.stdin.close()
+        def drain(stream, sink):
+            for line in iter(stream.readline, ""):
+                sink.append(line)
+        th_out = threading.Thread(target=drain, args=(p.stdout, out_lines), daemon=True)
+        th_err = threading.Thread(target=drain, args=(p.stderr, err_lines), daemon=True)
+        th_out.start()
+        th_err.start()
+        t0 = time.time()
+        last = t0
+        while p.poll() is None:
+            if time.time() - t0 > timeout:
+                p.kill()
+                emit(f"codebuddy 无头执行超时（{timeout}s）", [], False)
+                return
+            if time.time() - last >= 15:
+                print(f"__STEP__ CLI 仍在运行（{int(time.time() - t0)}s）", flush=True)
+                last = time.time()
+            time.sleep(0.5)
+        th_out.join(timeout=3)
+        th_err.join(timeout=3)
     except OSError as e:
         emit(f"codebuddy 无头执行启动失败：{e}", [], False)
         return
     finally:
+        if p is not None and p.poll() is None:
+            try:
+                p.kill()
+            except OSError:
+                pass
         if mcp_path:
             try:
                 os.unlink(mcp_path)
             except OSError:
                 pass
-    out = (p.stdout or "").strip()
-    err = (p.stderr or "").strip()
+    out = "".join(out_lines).strip()
+    err = "".join(err_lines).strip()
     if "Authentication required" in out or "Authentication required" in err:
         emit("codebuddy 未登录：请先在终端执行 /login，再启用 workbuddy_cli 后端", [], False)
         return

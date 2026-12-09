@@ -76,25 +76,30 @@ def check() -> list[str]:
         except Exception:
             continue
         for gid, g in node.goals.items():
-            if gid.startswith("_") or g.status != "failed":
+            if gid.startswith("_") or g.status not in ("failed", "executed"):
+                continue
+            # executed 但达成判据未通过、且结论暴露通道阻塞 → 规范补齐后自动重排队
+            if g.status == "executed" and g.achieved == "verified":
                 continue
             head = (g.result or "").split("[工具轨迹]")[0]
             if any(x in head for x in _EXCLUDE):
                 continue
-            needed = {tool for mark, tool in _BLOCK_TO_TOOL.items() if mark in head}
+            low = head.lower()
+            needed = {tool for mark, tool in _BLOCK_TO_TOOL.items() if mark.lower() in low}
             if not needed or not needed.issubset(set(allowed)):
                 continue
             if _retry_count(gid) >= max_retries:
                 continue
             if now - _last_retry_ts(gid) < cooldown:
                 continue
-            ok = store.update_goal(gid, expected={"failed"}, status="pending",
+            ok = store.update_goal(gid, expected={g.status}, status="pending",
                                    result="", success_criteria=[],
                                    achieved="", achieved_by="")
             if not ok:
                 continue
             msg = (f"[{gid}] 阻塞工具通道已就绪（{','.join(sorted(needed))}），"
-                   f"{node.node_id} 自动重排队")
+                   f"{node.node_id} 自动重排队"
+                   f"（原状态 {g.status}，达成 {g.achieved or '未判定'}）")
             store.log_service(datetime.now().isoformat(), None, None,
                               "auto_retry", msg, 0.0)
             print(f"[auto_retry] {msg}", flush=True)
