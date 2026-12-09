@@ -107,6 +107,10 @@ SYSTEM_PROMPT = (
     "connect_tapd）并保留必要约束规范，不要 plant 新目标、不要 expand、不要改 brief；"
     "该事项未处理前不要选 idle。这与【工具通道状态】段的『通道不可达』不同："
     "前者是规范缺口（监管职责），后者是基础设施问题（不触发动作）。\n"
+    "- plant 前必须同时看【修复目标与近期尝试】与【已执行目标结论摘要】：同一节点已有语义等价目标"
+    "（不论 pending / running / failed / executed）时不得再 plant；已有多个『补齐…未完成』类目标时，"
+    "说明需求被拆成了多份副本，应合并/重新定义目标（或 tune_brief 写清交付物），不要追加第 N 份。"
+    "承载层会拒绝重复 plant，此时改用 idle、tune_rules 或 tune_brief，不要反复尝试 plant。\n"
     "- 【工具通道状态】是承载层周期性探测的只读事实，标明各工具通道可达/不可达与耗时。"
     "它是基础设施状态，不是分工，也不是框架维护事项：【绝对禁止】因通道不可达 plant 修复目标，"
     "也不要用 expand / tune_brief / tune_rules 绕道去『修通道』；通道问题由承载层或人工处理，"
@@ -361,6 +365,13 @@ def repair_limit() -> int:
         return REPAIR_FAIL_LIMIT
 
 
+def goal_core(intent: str) -> str:
+    """剥掉『补齐上轮 gXX/gYY 仍未完成的…』这类轮次前缀，得到需求核心片段。"""
+    s = re.sub(r"^补齐(?:上轮)?\s*(?:g\d+[/、, ]?)+\s*(?:仍)?未完成(?:的)?", "", intent.strip())
+    s = re.split(r"[。；]", s)[0]
+    return s.replace("归属依据", "").strip()[:300]
+
+
 def is_fused(tree: Tree, nid: str) -> bool:
     return failure_counts(tree).get(nid, 0) >= repair_limit()
 
@@ -577,14 +588,24 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
         if is_fused(tree, nid):
             return (f"plant 熔断：{nid} 已有 {failure_counts(tree)[nid]} 个失败修复目标，"
                     "承载层禁止再自动派发；需人工修复根因或清理失败目标")
+        # 同节点已有多个『补齐…未完成』类目标时，不再追加第 N 份副本
+        followups = [g for gid, g in node.goals.items()
+                     if not gid.startswith("_") and g.origin == "supervisor"
+                     and ("补齐" in g.intent or "未完成" in g.intent)]
+        if len(followups) >= 2:
+            return (f"plant 拒绝：{nid} 已有 {len(followups)} 个补齐类目标"
+                    f"（{','.join(g.id for g in followups)}），应先合并/重新定义目标，"
+                    "不得再追加语义重复的目标")
+        a = goal_core(intent)
         for g in node.goals.values():
-            if g.id.startswith("_") or g.status not in ("pending", "failed"):
+            if g.id.startswith("_") or g.status == "accepted":
                 continue
-            a = intent.replace("归属依据", "").strip()[:300]
-            b = g.intent.replace("归属依据", "").strip()[:300]
-            if a == b or (a and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85):
-                return (f"plant 跳过：{nid} 已有高度相似的 {g.status} 修复目标 {g.id}；"
-                        "请换修复策略或先 tune_rules/tune_brief")
+            b = goal_core(g.intent)
+            if not a or not b:
+                continue
+            if a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.7:
+                return (f"plant 跳过：{nid} 已有语义等价的 {g.status} 目标 {g.id}（归一化后相似）；"
+                        "应合并/重新定义，不要追加副本")
         gid = next_tree_id(tree, "g")
         tree.plant_goal(Goal(id=gid, intent=intent, origin="supervisor"), node_id=nid)
         return f"监管：{nid} 派发修复目标 {gid}（{intent[:60]}）"
