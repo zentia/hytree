@@ -122,6 +122,11 @@
   .inspector h3 .spacer { flex: 1; }
   .inspector .row { margin: 4px 0; color: var(--muted); }
   .inspector .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .inspector .i-head { display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 12px; font-weight: 600; color: var(--accent); user-select: none; }
+  .inspector .i-head:hover { color: var(--fg); }
+  .inspector .i-head .caret { color: var(--muted); font-size: 10px; width: 10px; }
+  .inspector .i-body { margin-top: 5px; }
   .inspector .feed { flex-wrap: wrap; }
   .inspector input[type=text] { min-width: 120px; font-size: 12px; }
   .inspector .goal-full, .inspector .rule-full { margin: 4px 0; padding: 5px 7px;
@@ -1091,6 +1096,31 @@ function closeInspector() {
   document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
 }
 
+const ISEC_KEY = "hytree_inspector_secs";
+function iSecState() {
+  try { return JSON.parse(localStorage.getItem(ISEC_KEY) || "{}"); } catch (e) { return {}; }
+}
+function iSecOpen(key, title) {
+  const collapsed = !!iSecState()[key];
+  return `<div class="sec" data-isec="${key}">
+    <div class="i-head" onclick="toggleInspectorSec('${key}')">
+      <span class="caret" id="icaret-${key}">${collapsed ? "▸" : "▾"}</span>${title}</div>
+    <div class="i-body"${collapsed ? ' style="display:none"' : ""}>`;
+}
+function iSecClose() { return `</div></div>`; }
+function toggleInspectorSec(key) {
+  const sec = document.querySelector(`.inspector .sec[data-isec="${key}"]`);
+  if (!sec) return;
+  const body = sec.querySelector(".i-body");
+  const collapsed = body.style.display !== "none";
+  body.style.display = collapsed ? "none" : "";
+  const caret = $("icaret-" + key);
+  if (caret) caret.textContent = collapsed ? "▸" : "▾";
+  const state = iSecState();
+  state[key] = collapsed ? 1 : 0;
+  try { localStorage.setItem(ISEC_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
 function inspectorTyping() {
   const a = document.activeElement;
   return !!(a && a.closest && a.closest("#node-inspector")
@@ -1142,7 +1172,8 @@ function renderInspector() {
       <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
   h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
     · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
-  h += `<div class="sec"><div class="feed"><b>职责说明</b>
+  h += iSecOpen("brief", "职责说明");
+  h += `<div class="feed">
     <span class="spacer" style="flex:1"></span>
     <button class="primary" onclick="startInspectorEdit('brief','')">${nd.brief ? "编辑" : "＋ 添加"}</button></div>`;
   if (nd.brief)
@@ -1154,9 +1185,10 @@ function renderInspector() {
       placeholder="例如：王者万象棋，项目目录 G:\\OSGame；你负责崩溃/卡死排查">${esc(nd.brief || "")}</textarea>
       <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
       <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
-  h += `</div>`;
+  h += iSecClose();
   const waitN = (nd.goals || []).filter(g => g.status === "executed").length;
-  h += `<div class="sec"><div class="feed"><b>目标（${(nd.goals || []).length}）</b>
+  h += iSecOpen("goals", `目标（${(nd.goals || []).length}）${waitN ? ` · 待验收 ${waitN}` : ""}`);
+  h += `<div class="feed">
     ${waitN ? `<span class="w">待验收 ${waitN}</span>` : ""}
     <span class="spacer" style="flex:1"></span>
     <button class="primary" onclick="startInspectorEdit('add','')">＋ 新增目标</button></div>`;
@@ -1215,7 +1247,7 @@ function renderInspector() {
       </div>`;
   }).join("")
     : '<div class="row">该节点暂无目标，点上方「＋ 新增目标」</div>';
-  h += `</div><div class="sec"><b>规范（有效 ${eff.length}）</b>`;
+  h += iSecClose() + iSecOpen("rules", `规范（有效 ${eff.length}）`);
   h += eff.length ? eff.map(id => {
     const r = _ruleCache[id] || {};
     return `<div class="rule-full"><div class="txt">${esc(r.alias || id)} · ${esc(id)}
@@ -1227,13 +1259,14 @@ function renderInspector() {
   h += `<div class="tags">自身：${esc(aliasList(d.own || []) || "—")}
     · 继承：${esc(aliasList(d.inherited || []) || "—")}</div>`;
   h += `<div class="tags">开启工具：${esc((d.tools || []).join(", ") || "—")}
-    ${(d.plugins || []).length ? " · 插件 " + esc(d.plugins.join(", ")) : ""}</div></div>`;
+    ${(d.plugins || []).length ? " · 插件 " + esc(d.plugins.join(", ")) : ""}</div>` + iSecClose();
   if (nd.children && nd.children.length)
-    h += `<div class="sec"><b>子节点</b><div class="row">${esc(nd.children.map(c => c.id).join(" · "))}</div></div>`;
-  h += `<div class="sec"><b>节点设置</b>
-    <div class="feed" style="margin-top:6px">
+    h += iSecOpen("children", "子节点")
+      + `<div class="row">${esc(nd.children.map(c => c.id).join(" · "))}</div>` + iSecClose();
+  h += iSecOpen("settings", "节点设置");
+  h += `<div class="feed" style="margin-top:6px">
       <button onclick="toggleTreeEdit('${esc(n.id)}')">${_openTreeEdit.has(n.id) ? "收起" : "展开"}</button></div>
-    ${_openTreeEdit.has(n.id) ? treeEditHtml(nd) : ""}</div>`;
+    ${_openTreeEdit.has(n.id) ? treeEditHtml(nd) : ""}` + iSecClose();
   el.innerHTML = h;
   el.style.display = "block";
   restoreInspectorInputs(saved);
