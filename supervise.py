@@ -102,6 +102,11 @@ SYSTEM_PROMPT = (
     "或用 tune_brief / tune_rules 把交付物要求写成职责或规范。"
     "不要因为状态是 executed 就认为无需维护，也不要在该事项未处理前选 idle；"
     "已完成的目标不要重复处理。\n"
+    "- 【验收失败教训】里 reason 含「结论暴露工具通道不足」时，说明该节点的规范没开放所需工具："
+    "必须优先用 tune_rules 给该节点挂上对应 connect_* 规范（如 connect_fs / connect_shell / "
+    "connect_tapd）并保留必要约束规范，不要 plant 新目标、不要 expand、不要改 brief；"
+    "该事项未处理前不要选 idle。这与【工具通道状态】段的『通道不可达』不同："
+    "前者是规范缺口（监管职责），后者是基础设施问题（不触发动作）。\n"
     "- 【工具通道状态】是承载层周期性探测的只读事实，标明各工具通道可达/不可达与耗时。"
     "它是基础设施状态，不是分工，也不是框架维护事项：【绝对禁止】因通道不可达 plant 修复目标，"
     "也不要用 expand / tune_brief / tune_rules 绕道去『修通道』；通道问题由承载层或人工处理，"
@@ -325,9 +330,11 @@ def conclusion_digest(tree: Tree, limit: int = 8) -> str:
         for gid, g in node.goals.items():
             if gid.startswith("_") or g.status != "executed" or not g.result:
                 continue
-            head = g.result.split("\n\n[工具轨迹]\n")[0].strip()
+            head = g.result.split("\n\n[工具轨迹]\n")[0].strip().replace("\n", " ")
             label = f"{g.id} @ {node.node_id}({node.data.get('_title', '')})"
-            out.append(f"- [executed] {label}：{head[:220]}")
+            blocked = any(m in head for m in ("未被本节点规范开启的通道允许",
+                                              "工具 run_command 未被", "通道未开放", "仅开放"))
+            out.append(f"- [executed]{' [通道阻塞]' if blocked else ''} {label}：{head[:220]}")
     return "\n".join(out[:limit]) or "（无）"
 
 

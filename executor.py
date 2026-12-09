@@ -244,6 +244,13 @@ def execute_node(tree: Tree, node_id: str) -> dict:
             write_result_file(node, goal)
         except OSError as e:
             print(f"[result] 结论落盘失败 {gid}: {e}", flush=True)
+        # 结论暴露"工具通道不足"时自动沉淀成教训，让监管下一轮自己调规范，不需要人工诊断
+        head = goal.result.split("\n\n[工具轨迹]\n")[0]
+        if any(m in head for m in ("未被本节点规范开启的通道允许", "工具 run_command 未被",
+                                   "通道未开放", "仅开放")):
+            store.add_lesson(gid, node_id, goal.intent,
+                             "承载层：结论暴露工具通道不足，需 tune_rules 开启对应 connect_* 规范",
+                             head[:4000])
         done[gid] = goal.result[:100]
     return done
 

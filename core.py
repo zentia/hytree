@@ -356,17 +356,30 @@ class Tree:
         eff = [x["id"] for x in rules.effective(child)]
         goals = [g for g in child.goals.values() if not g.id.startswith("_")]
         evidence = "\n".join(
-            f"- {g.intent[:80]} [{g.status}] {g.result.splitlines()[0][:120] if g.result else ''}"
+            f"- {g.intent[:80]} [{g.status}] "
+            f"{g.result.split('[工具轨迹]')[0].replace(chr(10), ' ').strip()[:240] if g.result else ''}"
             for g in goals) or "（无目标）"
+        try:
+            import store
+            les = store.lessons_for(child.node_id, limit=3)
+            if les:
+                evidence += "\n最近验收失败教训：\n" + "\n".join(
+                    f"- {x['reason'][:160]}" for x in les)
+        except Exception:
+            pass
         system = (
             "你是模型树中的父模型，可以优化【直接子节点】的规范。\n"
             f"{rules.describe()}\n"
             "规范同时是权重、约束、技能、连接器与插件；带 tools 的规范会开启工具通道。\n"
             "依据目标本质、父链规范与最近执行结果做最小必要调整；"
             "冲突时以父链规范为准，必要时加入 inherit_parent。\n"
+            "若结论或教训指出工具通道不足（如 run_command 未被规范开启、仅开放只读通道），"
+            "必须用对应的 connect_* 规范补齐所需通道，并保留必要约束规范；"
+            "这是规范缺口，不是目标缺口，不要靠改职责或派目标绕过。\n"
             "只输出 JSON：{\"rules\":[\"规范id\",...]}"
         )
         user = (f"父链规范：{eff}\n子节点当前规范：{child.rules}\n"
+                f"当前已开启工具：{rules.resolve(child)[1]}\n"
                 f"子节点目标与最近结果：\n{evidence}")
         raw = self.client.chat(system, user)
         try:
