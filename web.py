@@ -239,8 +239,12 @@ def progress() -> dict:
     """执行中的实时轨迹，供网页轮询；含已结束目标的历史轨迹。"""
     import service
     items = store.get_progress()
+    alive = set()
+    for n in store.load().nodes.values():
+        alive.update(gid for gid in n.goals if not gid.startswith("_"))
     return {"items": items,
-            "active": [x["gid"] for x in items if x["status"] == "running"],
+            "active": [x["gid"] for x in items
+                       if x["status"] == "running" and x["gid"] in alive],
             "waiting": service._exec_waiting.is_set()}
 
 

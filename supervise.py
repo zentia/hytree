@@ -58,6 +58,8 @@ SYSTEM_PROMPT = (
     '{"action":"tune_brief","node":"节点","brief":"润色后的职责说明"}\n'
     '{"action":"briefs","items":[{"node":"节点","brief":"职责说明"},...]}\n'
     '{"action":"plant","node":"叶子节点id（N开头）","intent":"修复目标描述"}\n'
+    '{"action":"consolidate","node":"叶子节点id","keep":"保留的gid",'
+    '"drop":["待合并gid",...],"intent":"整合后的目标描述"}\n'
     '{"action":"prune","node":"空节点"}\n'
     '{"action":"idle"}\n'
     "\n【约束】\n"
@@ -111,6 +113,8 @@ SYSTEM_PROMPT = (
     "（不论 pending / running / failed / executed）时不得再 plant；已有多个『补齐…未完成』类目标时，"
     "说明需求被拆成了多份副本，应合并/重新定义目标（或 tune_brief 写清交付物），不要追加第 N 份。"
     "承载层会拒绝重复 plant，此时改用 idle、tune_rules 或 tune_brief，不要反复尝试 plant。\n"
+    "- 同一节点已有多份语义重复的『补齐…未完成』目标时，优先用 consolidate 合并成一份并重新定义 intent"
+    "（整合各轮的已落地/未落地/失败原因）；不得再 plant 新副本。\n"
     "- 【工具通道状态】是承载层周期性探测的只读事实，标明各工具通道可达/不可达与耗时。"
     "它是基础设施状态，不是分工，也不是框架维护事项：【绝对禁止】因通道不可达 plant 修复目标，"
     "也不要用 expand / tune_brief / tune_rules 绕道去『修通道』；通道问题由承载层或人工处理，"
@@ -126,16 +130,17 @@ SYSTEM_PROMPT = (
     "已有职责的节点绝对不要放进 items。每段 brief 必须紧扣该节点标题的含义，"
     "写清工作范围与交付物，不得改成与标题无关的内容。\n"
     "- 【优先做最需维护的一步】按此顺序判断：\n"
-    "  0) 【已执行目标结论摘要】有未完成事项且该节点未 [熔断] → plant 补齐目标"
-    "或 tune_brief / tune_rules 写清交付物（最高优先级）；\n"
-    "  1) 有游离节点 → 先归类（merge/absorb）；\n"
-    "  2) briefs（补职责）与 expand（补子分工）是两条并行的维护线，必须【交替推进】："
+    "  0) 同节点有多份语义重复目标 → consolidate 合并并重新定义（最高优先级）；\n"
+    "  1) 【已执行目标结论摘要】有未完成事项且该节点未 [熔断] → plant 补齐目标"
+    "或 tune_brief / tune_rules 写清交付物；\n"
+    "  2) 有游离节点 → 先归类（merge/absorb）；\n"
+    "  3) briefs（补职责）与 expand（补子分工）是两条并行的维护线，必须【交替推进】："
     "若最近动作里有 briefs 则本轮优先 expand，若最近动作里有 expand 或还没有任何动作"
     "且【维护摘要】有建议 expand 的父节点，则本轮优先 expand；否则用 briefs 批量补职责。"
     "不要连续多轮只做其中一件，职责缺失未清零不代表不能 expand。\n"
-    "  3) 有未指派规格 → assign；\n"
-    "  4) 单个职责含糊 → tune_brief；有空节点 → prune；\n"
-    "  5) 以上都无事可做时才 idle。职责缺失未清零、或仍有建议 expand 的父节点时不要选 idle。\n"
+    "  4) 有未指派规格 → assign；\n"
+    "  5) 单个职责含糊 → tune_brief；有空节点 → prune；\n"
+    "  6) 以上都无事可做时才 idle。职责缺失未清零、或仍有建议 expand 的父节点时不要选 idle。\n"
     "- 不要重复历史里已做过的相同动作；已有职责的人工节点不要再 tune_brief。\n"
 )
 
@@ -511,6 +516,41 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
         parents = [x for x in tree.nodes.values() if x.children]
         n = tree.decide_models_batch(parents)
         return f"监管：批量指派 {n} 个子模型规格"
+
+    if kind == "consolidate":
+        nid = action.get("node")
+        node = tree.nodes.get(nid)
+        if node is None:
+            return f"consolidate 无效：{nid} 不存在"
+        keep = (action.get("keep") or "").strip()
+        drop = action.get("drop") or []
+        intent = (action.get("intent") or "").strip()
+        if keep not in node.goals:
+            return f"consolidate 无效：保留目标 {keep} 不在 {nid}"
+        if not intent:
+            return "consolidate 无效：整合后的 intent 为空"
+        if not isinstance(drop, list) or not drop:
+            return "consolidate 无效：drop 必须是非空 gid 列表"
+        done = []
+        for gid in drop:
+            if gid == keep or gid not in node.goals:
+                continue
+            if store.delete_goal(gid):
+                del node.goals[gid]
+                done.append(gid)
+        if not done:
+            return f"consolidate 跳过：{nid} 无可合并目标"
+        g = node.goals[keep]
+        g.intent = intent
+        fields = {"intent": intent}
+        # 重新定义后若达成判据未通过，回到待办，让整合后的目标真正被执行
+        if g.status == "executed" and g.achieved != "verified":
+            g.status, g.result = "pending", ""
+            g.achieved, g.achieved_by = "", ""
+            fields.update(status="pending", result="", achieved="", achieved_by="")
+        store.update_goal(keep, **fields)
+        return (f"监管：{nid} 合并 {','.join(done)} → {keep}，重新定义 intent"
+                f"（状态 {g.status}）：{intent[:80]}")
 
     if kind == "merge":
         a, b = action.get("node_a"), action.get("node_b")
