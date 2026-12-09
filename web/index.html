@@ -904,29 +904,31 @@ function ruleDetailHtml(nid, d) {
   </div>`;
 }
 
-function treeEditHtml(n) {
+function treeEditHtml(n, scope = "c") {
   const opts = _nodeIds.filter(x => x !== n.id)
     .map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  const nid = esc(n.id), s = esc(scope);
+  const call = op => `submitTreeEdit('${nid}','${op}','${s}')`;
   return `<div class="tree-edit">
     <div class="feed">
       <span class="w">模型规格</span>
-      <select id="te-model-${esc(n.id)}">
+      <select id="te-${s}-model-${nid}">
         <option value="" ${!n.model ? "selected" : ""}>未指派</option>
         <option value="hy4" ${n.model === "hy4" ? "selected" : ""}>hy4</option>
         <option value="hy4-flash" ${n.model === "hy4-flash" ? "selected" : ""}>hy4-flash</option>
         <option value="workbuddy_cli" ${n.model === "workbuddy_cli" ? "selected" : ""}>workbuddy_cli</option>
       </select>
-      <button class="primary" onclick="submitTreeEdit('${esc(n.id)}','set_model')">保存</button>
+      <button class="primary" onclick="${call('set_model')}">保存</button>
     </div>
     <div class="feed">
       <span class="w">挂到父节点</span>
-      <select id="te-parent-${esc(n.id)}">
+      <select id="te-${s}-parent-${nid}">
         <option value="">（游离根）</option>${opts}
       </select>
-      <button onclick="submitTreeEdit('${esc(n.id)}','move')">移动</button>
-      <button onclick="submitTreeEdit('${esc(n.id)}','detach')">脱离父节点</button>
-      <button class="del" onclick="submitTreeEdit('${esc(n.id)}','prune')">删除空节点</button>
-      <button onclick="submitTreeEdit('${esc(n.id)}','set_manual')">${n.manual ? "取消保护" : "保护节点"}</button>
+      <button onclick="${call('move')}">移动</button>
+      <button onclick="${call('detach')}">脱离父节点</button>
+      <button class="del" onclick="${call('prune')}">删除空节点</button>
+      <button onclick="${call('set_manual')}">${n.manual ? "取消保护" : "保护节点"}</button>
     </div>
   </div>`;
 }
@@ -937,10 +939,10 @@ function toggleTreeEdit(nid) {
   renderInspector();
 }
 
-async function submitTreeEdit(nid, op) {
+async function submitTreeEdit(nid, op, scope = "c") {
   const body = {op, node: nid};
-  if (op === "set_model") body.value = $(`te-model-${nid}`).value;
-  if (op === "move") body.parent = $(`te-parent-${nid}`).value;
+  if (op === "set_model") body.value = $(`te-${scope}-model-${nid}`).value;
+  if (op === "move") body.parent = $(`te-${scope}-parent-${nid}`).value;
   if (op === "set_manual") {
     const nd = (_flat.find(x => x.id === nid) || {}).node || {};
     body.value = !nd.manual;
@@ -1302,9 +1304,7 @@ function renderInspector() {
     h += iSecOpen("children", "子节点")
       + `<div class="row">${esc(nd.children.map(c => c.id).join(" · "))}</div>` + iSecClose();
   h += iSecOpen("settings", "节点设置");
-  h += `<div class="feed" style="margin-top:6px">
-      <button onclick="toggleTreeEdit('${esc(n.id)}')">${_openTreeEdit.has(n.id) ? "收起" : "展开"}</button></div>
-    ${_openTreeEdit.has(n.id) ? treeEditHtml(nd) : ""}` + iSecClose();
+  h += treeEditHtml(nd, "i") + iSecClose();
   el.innerHTML = h;
   el.style.display = "block";
   restoreInspectorInputs(saved);
