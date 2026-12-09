@@ -10,13 +10,15 @@ hytree workbuddy_cli 执行后端桥接（可插拔 runner 骨架）。
 再把 CLI 输出翻译成契约格式。前置条件是 codebuddy 已完成 /login；
 未登录或命令失败时明确返回 ok=false，绝不伪造结论。
 
-配置方式（待无头入口就绪后）：
+配置方式：
   config.workbuddy_cli_command = "C:/Python314/python.exe I:/OSGame/hytree/runners/codebuddy_runner.py"
-可用环境变量微调：
-  HYTREE_CB_MODEL        codebuddy --model 参数
+  config.codebuddy_model        = 模型 ID（留空用 CLI 默认），对应 HYTREE_CB_MODEL
+  config.codebuddy_extra_args   = 额外参数，对应 HYTREE_CB_EXTRA_ARGS
+可用环境变量微调（config 优先）：
+  HYTREE_CB_MODEL        codebuddy --model 参数；extra 里已含 --model 时跳过
   HYTREE_CB_TIMEOUT      子进程超时秒（默认 900）
   HYTREE_CB_EXTRA_ARGS   追加给 codebuddy 的额外参数（空格分隔）；
-                         默认 "--dangerously-skip-permissions"，设空字符串可关闭
+                         默认 "--permission-mode bypassPermissions"，设空字符串可关闭
   HYTREE_CB_MCP_CONFIG   --mcp-config 的 JSON 字符串；未设时回退 CODEBUDDY_MCP_CONFIG
   HYTREE_CB_ROOT         允许的工作目录根（默认 G:/OSGame），cwd 越界直接拒绝执行
   HYTREE_CB_ADD_DIR      --add-dir 值（默认取 HYTREE_CB_ROOT）
@@ -98,9 +100,6 @@ def main():
     add_dir = os.environ.get("HYTREE_CB_ADD_DIR", cb_root()).strip()
     if add_dir:
         cmd += ["--add-dir", add_dir]
-    model = os.environ.get("HYTREE_CB_MODEL", "").strip()
-    if model:
-        cmd += ["--model", model]
     mcp = (os.environ.get("HYTREE_CB_MCP_CONFIG")
            or os.environ.get("CODEBUDDY_MCP_CONFIG", "")).strip()
     mcp_path = ""
@@ -110,11 +109,14 @@ def main():
             f.write(mcp)
             mcp_path = f.name
         cmd += ["--mcp-config", mcp_path]
-    # 默认放行危险权限（无头执行体需要能直接改代码/跑命令）；
-    # 显式设置 HYTREE_CB_EXTRA_ARGS 会覆盖默认值，设为空字符串即关闭放行。
-    extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "--dangerously-skip-permissions").strip()
-    if extra:
-        cmd += shlex.split(extra)
+    # 额外参数默认 bypassPermissions；显式设置 HYTREE_CB_EXTRA_ARGS 覆盖，设空串关闭放行
+    extra = os.environ.get("HYTREE_CB_EXTRA_ARGS", "--permission-mode bypassPermissions").strip()
+    extra_parts = shlex.split(extra)
+    model = os.environ.get("HYTREE_CB_MODEL", "").strip()
+    if model and "--model" not in extra_parts:
+        cmd += ["--model", model]
+    if extra_parts:
+        cmd += extra_parts
     exe = shutil.which("codebuddy") or ""
     if not exe:
         for candidate in (os.path.expandvars(r"%APPDATA%\npm\codebuddy.cmd"),

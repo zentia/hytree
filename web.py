@@ -261,6 +261,7 @@ def config() -> dict:
             "workbuddy_cli_command": store.get_config("workbuddy_cli_command", ""),
             "workbuddy_cli_timeout": store.get_config("workbuddy_cli_timeout", "") or "900",
             "codebuddy_extra_args": store.get_config("codebuddy_extra_args", ""),
+            "codebuddy_model": store.get_config("codebuddy_model", ""),
             "workbuddy_supervisor_command": store.get_config("workbuddy_supervisor_command", ""),
             "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900",
             "external_facts_command": store.get_config("external_facts_command", ""),
@@ -311,6 +312,8 @@ def set_config(body: dict) -> dict:
     if "codebuddy_extra_args" in body:
         store.set_config("codebuddy_extra_args",
                          (body.get("codebuddy_extra_args") or "").strip())
+    if "codebuddy_model" in body:
+        store.set_config("codebuddy_model", (body.get("codebuddy_model") or "").strip())
     if "workbuddy_supervisor_command" in body:
         store.set_config("workbuddy_supervisor_command",
                          (body.get("workbuddy_supervisor_command") or "").strip())

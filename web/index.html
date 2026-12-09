@@ -350,7 +350,11 @@
               <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
             <div class="feed">
-              <input type="text" id="cfg-cbargs" placeholder="额外参数（默认 --dangerously-skip-permissions）" />
+              <input type="text" id="cfg-cbargs" placeholder="额外参数（默认 --permission-mode bypassPermissions）" />
+            </div>
+            <div class="feed">
+              <input type="text" id="cfg-cbmodel" placeholder="CLI 模型 ID（留空用默认，如 hy4-preview-ioa / gpt-5.4 / echo）" />
+              <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
             <div class="hint" id="cfg-wbhint"></div>
             <div class="hint" style="margin-top:8px">监管无头入口：配置后监管模型由该命令接管（默认 hy4）。stdin 收 {"system","user"}，stdout 输出一个监管动作 JSON；留空则用 hy4。</div>
@@ -1736,6 +1740,7 @@ async function loadConfig() {
   $("cfg-wbcli").value = r.workbuddy_cli_command || "";
   $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
   $("cfg-cbargs").value = r.codebuddy_extra_args || "";
+  $("cfg-cbmodel").value = r.codebuddy_model || "";
   $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
   $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
   $("cfg-extcmd").value = r.external_facts_command || "";
@@ -1767,7 +1772,7 @@ function cfgVHint(r) {
 }
 function wbHint(r) {
   $("cfg-wbhint").textContent = r.workbuddy_cli_command
-    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认放行危险权限 --dangerously-skip-permissions"}；工作边界 G:/OSGame（cwd 越界拒绝）`
+    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认 --permission-mode bypassPermissions"}；模型：${r.codebuddy_model || "CLI 默认"}；工作边界 G:/OSGame（cwd 越界拒绝）`
     : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
 }
 // 分区保存：每个按钮只提交自己那组字段，避免清空其它配置（尤其 workspace）
@@ -1790,7 +1795,8 @@ function saveCommandTimeout() {
 function saveWorkbuddy() {
   return applyConfig({workbuddy_cli_command: $("cfg-wbcli").value,
                       workbuddy_cli_timeout: $("cfg-wbtimeout").value,
-                      codebuddy_extra_args: $("cfg-cbargs").value});
+                      codebuddy_extra_args: $("cfg-cbargs").value,
+                      codebuddy_model: $("cfg-cbmodel").value});
 }
 function wbSupHint(r) {
   $("cfg-wbsuphint").textContent = r.workbuddy_supervisor_command

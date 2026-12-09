@@ -81,6 +81,9 @@ class WorkbuddyCliBackend(ExecutionBackend):
             extra = store.get_config("codebuddy_extra_args", "").strip()
             if extra:
                 env["HYTREE_CB_EXTRA_ARGS"] = extra
+            model = store.get_config("codebuddy_model", "").strip()
+            if model:
+                env["HYTREE_CB_MODEL"] = model
             # runner 内部超时略小于外层，保证由 runner 给出明确超时结论而不是被外层 kill
             env["HYTREE_CB_TIMEOUT"] = str(max(1.0, timeout - 20))
             p = subprocess.run(self.command, shell=True, cwd=str(tools.workspace()),
