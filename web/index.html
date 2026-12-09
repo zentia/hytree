@@ -167,6 +167,10 @@
   .node-card .goal-badge.subtree { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
   .node-card .goal-badge.running { background: color-mix(in srgb, var(--warn) 30%, transparent);
     color: var(--warn); }
+  .node-card .goal-badge.wait { background: color-mix(in srgb, var(--ok) 28%, transparent);
+    color: var(--ok); }
+  .node-card .goal-badge.wait-sub { background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok); font-weight: 400; }
   .node-card.running-card { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn), 0 2px 10px #0005; }
   .node-card .card-state { font-size: 10px; color: var(--muted); margin-top: 4px;
     line-height: 15px; word-break: break-all; }
@@ -591,6 +595,10 @@ function cardHtml(n) {
   const anyRunning = Object.values(_progressByNode).some(x => x.status === "running");
   const subLabel = anyQueued && !anyRunning ? "子树排队中" : "子树执行中";
   const activeCard = live || _activeAncestors.has(n.id);
+  const st = _subtreeStatus[n.id] || {};
+  const goals = n.node.goals || [];
+  const ownWait = goals.filter(g => g.status === "executed").length;
+  const subWait = Math.max(0, (st.executed || 0) - ownWait);
   let h = `<div class="node-card${hasAnyGoal ? " has-goals" : ""}${activeCard ? " running-card" : ""}" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
   h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
   h += `<div class="head">`;
@@ -603,6 +611,8 @@ function cardHtml(n) {
       : (descCount ? `<span class="goal-badge subtree" title="子树（子节点及后代）有 ${descCount} 个目标">◇ 子树目标 ${descCount}</span>`
         : `<span class="goal-badge none" title="该节点暂无目标">无目标</span>`)}
     ${n.node.brief ? `<span class="goal-badge brief" title="该节点有自定义职责说明">📋 职责</span>` : ""}
+    ${ownWait ? `<span class="goal-badge wait" title="本节点有 ${ownWait} 个目标待验收">✓ 待验收 ${ownWait}</span>` : ""}
+    ${subWait ? `<span class="goal-badge wait-sub" title="子树（子节点及后代）有 ${subWait} 个目标待验收">◇ 子树待验收 ${subWait}</span>` : ""}
     ${live ? `<span class="goal-badge running" title="${queued ? "等待决策锁释放" : esc(live.gid) + " 正在执行"}">⏳ ${queued ? "排队中" : "执行中"}</span>` : ""}
     ${subLive ? `<span class="goal-badge running" title="子树中有目标正在执行">⏳ ${subLabel}</span>` : ""}
     ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
@@ -610,10 +620,8 @@ function cardHtml(n) {
   if (n.node.brief) h += `<div class="card-brief">${esc(n.node.brief)}</div>`;
   h += `<div class="card-tags">${own.length ? "规范 " + esc(aliasList(own)) : "无规范"}
     ${(eff.filter(v => !own.includes(v)).length) ? " · 继承 " + esc(aliasList(eff.filter(v => !own.includes(v)))) : ""}</div>`;
-  const st = _subtreeStatus[n.id] || {};
   const stParts = ST_KEYS.filter(k => st[k]).map(k => `${ST_LABEL[k]} ${st[k]}`);
   if (stParts.length) h += `<div class="card-state" title="本节点及所有后代的目标状态">状态 ${esc(stParts.join(" · "))}</div>`;
-  const goals = n.node.goals || [];
   if (goals.length) h += `<div class="card-goal">${esc(goals.map(g => g.intent).join("；"))}</div>`;
   if (live) {
     const steps = live.steps || [];
