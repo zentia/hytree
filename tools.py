@@ -186,6 +186,49 @@ def _crashsight_mcp(args: dict, ctx: dict) -> str:
         return raw[:MAX_OUTPUT]
 
 
+def _tapd_mcp(args: dict, ctx: dict) -> str:
+    """调用宿主注入的 tapd-woa MCP（只读单据/附件），凭据不落盘、不回显。"""
+    method = (args.get("method") or "").strip()
+    if not method:
+        return "错误：method 必填（TAPD MCP 工具名）"
+    params = args.get("params") or {}
+    if not isinstance(params, dict):
+        return "错误：params 必须是对象"
+    try:
+        servers = json.loads(os.environ.get("CODEBUDDY_MCP_CONFIG", "{}")).get("mcpServers", {})
+        srv = servers.get("tapd-woa")
+    except (ValueError, TypeError):
+        srv = None
+    if not srv or not srv.get("url"):
+        return "错误：宿主未注入 tapd-woa MCP 配置（CODEBUDDY_MCP_CONFIG）"
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": method, "arguments": params}}).encode()
+    req = urllib.request.Request(srv["url"], data=payload,
+                                 headers={"Content-Type": "application/json",
+                                          "Accept": "application/json, text/event-stream",
+                                          **(srv.get("headers") or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            raw = r.read(MAX_OUTPUT * 2).decode("utf-8", errors="replace")
+    except Exception as e:
+        return f"错误：TAPD MCP 调用失败 {e}"
+    body = raw
+    if body.lstrip().startswith(("data:", "event:")):
+        for line in body.splitlines():
+            if line.startswith("data:"):
+                body = line[5:].strip()
+                break
+    try:
+        d = json.loads(body)
+        if "error" in d:
+            return "错误：" + json.dumps(d["error"], ensure_ascii=False)[:1000]
+        content = d.get("result", {}).get("content", [])
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
+        return (text or json.dumps(d.get("result"), ensure_ascii=False))[:MAX_OUTPUT]
+    except ValueError:
+        return raw[:MAX_OUTPUT]
+
+
 REGISTRY = {
     "run_command": {"fn": _run_command, "desc": "在 workspace 内执行命令（有超时）",
                     "args": "command: string"},
@@ -199,6 +242,9 @@ REGISTRY = {
     "crashsight_mcp": {"fn": _crashsight_mcp,
                        "desc": "调用 CrashSight MCP 工具查询崩溃/卡死数据（只读）",
                        "args": "method: string, params?: object"},
+    "tapd_mcp": {"fn": _tapd_mcp,
+                 "desc": "调用 TAPD MCP 查询单据/附件（只读，宿主注入鉴权）",
+                 "args": "method: string, params?: object"},
 }
 
 

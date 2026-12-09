@@ -100,6 +100,20 @@ SEED_RULES = {
                 "platformId：1=Android，2=iOS，10=PC，20=Linux，40=Harmony。",
         "tools": ["crashsight_mcp"],
     },
+    "connect_tapd": {
+        "alias": "TAPD 单据通道",
+        "weight": 0.9,
+        "text": "允许通过 TAPD MCP 只读查询单据与附件；必须注明单据 id、字段来源与查询结果，"
+                "取不到时如实说明阻塞，不得编造标题、描述、版本或附件。",
+        "hint": "用 tapd_mcp 工具，method 为 MCP 工具名、params 为其参数。代理式三步："
+                "lookup_tapd_tool 的 params 必须带 task_description（任务描述，不是 query）→ "
+                "lookup_tool_param_schema({tool_name}) 取参数 schema → "
+                "proxy_execute_tool({tool_name, tool_args}) 执行；tool_args 必须是 JSON 对象，"
+                "不能是序列化字符串。常用工具：bugs_get、get_attachment_info、"
+                "get_attachment_download_url；workspace_id 取 TAPD URL 里 tapd_fe/ 后的数字段，"
+                "bug id 取 /bug/detail/ 后的数字。",
+        "tools": ["tapd_mcp"],
+    },
     "skill_self_test": {
         "alias": "落地后自测",
         "weight": 0.9,
