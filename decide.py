@@ -188,13 +188,28 @@ def apply_action(tree: Tree, action: dict) -> str:
 
     if kind == "exec":
         node = action.get("node")
+        # 承载层判定：不同叶子节点的目标互不冲突，有 pending 就一起并行执行。
+        # 决策模型仍可指定优先节点，但不能让其它待办白等一轮。
+        leaves = [nid for nid, n in tree.nodes.items()
+                  if not n.children and any(
+                      g.status == "pending" for k, g in n.goals.items()
+                      if not k.startswith("_"))]
         if node and node in tree.nodes:
-            done = executor.execute_node(tree, node)
-            tree._protected = set(done.keys())
-            return f"执行 {node} 上 {len(done)} 个目标"
-        done = executor.execute_all(tree)
+            nids = [node] + [x for x in leaves if x != node]
+        else:
+            nids = leaves
+        if not nids:
+            return "exec 无效：无待办目标"
+        try:
+            workers = max(1, int(store.get_config("parallel_exec_max", "3") or 3))
+        except ValueError:
+            workers = 3
+        done = (executor.execute_parallel(tree, nids, workers) if len(nids) > 1
+                else executor.execute_node(tree, nids[0]))
         tree._protected = set(done.keys())
-        return f"执行 {len(done)} 个待办目标"
+        if len(nids) > 1:
+            return f"并行执行 {len(nids)} 个节点（{','.join(nids)}）共 {len(done)} 个目标"
+        return f"执行 {nids[0]} 上 {len(done)} 个目标"
 
     if kind == "tune_rules":
         nid = action.get("node")

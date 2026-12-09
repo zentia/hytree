@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -252,6 +253,26 @@ def execute_node(tree: Tree, node_id: str) -> dict:
                              "承载层：结论暴露工具通道不足，需 tune_rules 开启对应 connect_* 规范",
                              head[:4000])
         done[gid] = goal.result[:100]
+    return done
+
+
+def execute_parallel(tree: Tree, node_ids: list[str], max_workers: int = 3) -> dict:
+    """并行执行多个叶子节点的 pending 目标。
+
+    共享同一 tree 快照（不同 node 的 Goal 互不相交），靠局部 SQLite 写落库；
+    决策步的 _finish 全量 save 拿到的是已更新的快照，不会出现 lost update。
+    """
+    if not node_ids:
+        return {}
+    done = {}
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(node_ids))) as pool:
+        futures = {pool.submit(execute_node, tree, nid): nid for nid in node_ids}
+        for f in as_completed(futures):
+            nid = futures[f]
+            try:
+                done.update(f.result())
+            except Exception as e:
+                print(f"[exec] 并行节点 {nid} 失败：{e}", flush=True)
     return done
 
 
