@@ -158,6 +158,23 @@ def _ensure_schema(conn: sqlite3.Connection):
             status  TEXT NOT NULL,
             steps   TEXT NOT NULL DEFAULT '[]'
         );
+        CREATE TABLE IF NOT EXISTS decide_trace (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts                    TEXT NOT NULL,
+            trace_id              TEXT UNIQUE,
+            run_id                TEXT,
+            tick                  INTEGER,
+            state_schema_version  TEXT,
+            feature_set_version   TEXT,
+            action_set_hash       TEXT,
+            chosen_action_id      TEXT,
+            chosen_in_action_set  INTEGER,
+            chosen_source         TEXT,
+            model_version         TEXT,
+            outcome_achieved      TEXT,
+            payload               TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_decide_trace_ts ON decide_trace(ts);
     """)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(rule_catalog)")}
     if "alias" not in cols:
@@ -781,6 +798,29 @@ def log_service(ts: str, run_id: str | None, tick: int | None,
                 "INSERT INTO service_log (ts,run_id,tick,action,msg,elapsed,api_calls,prompt_len) "
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (ts, run_id, tick, action, msg, elapsed, api_calls, prompt_len))
+    finally:
+        conn.close()
+
+
+@readonly_retry
+def append_decide_trace(trace: dict):
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO decide_trace "
+                "(ts,trace_id,run_id,tick,state_schema_version,feature_set_version,"
+                "action_set_hash,chosen_action_id,chosen_in_action_set,chosen_source,"
+                "model_version,outcome_achieved,payload) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (trace.get("ts"), trace.get("trace_id"), trace.get("run_id"),
+                 trace.get("tick"), trace.get("state_schema_version"),
+                 trace.get("feature_set_version"), trace.get("action_set_hash"),
+                 trace.get("chosen_action_id"),
+                 1 if trace.get("chosen_in_action_set") else 0,
+                 trace.get("chosen_source"), trace.get("model_version"),
+                 (trace.get("outcome") or {}).get("achieved", ""),
+                 json.dumps(trace, ensure_ascii=False)))
     finally:
         conn.close()
 
