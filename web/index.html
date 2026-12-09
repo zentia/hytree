@@ -132,6 +132,11 @@
   .inspector input[type=text] { min-width: 120px; font-size: 12px; }
   .inspector .goal-full, .inspector .rule-full { margin: 4px 0; padding: 5px 7px;
     background: var(--bg); border-radius: 5px; }
+  .inspector .i-goal-head { display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 11px; color: var(--accent); user-select: none; overflow-wrap: anywhere; }
+  .inspector .i-goal-head:hover { color: var(--fg); }
+  .inspector .i-goal-head .caret { color: var(--muted); font-size: 10px; width: 10px; flex-shrink: 0; }
+  .inspector .i-goal-body { margin-top: 5px; }
   .inspector .goal-full .lnk { font-size: 11px; padding: 0 4px; border: none; background: none;
     color: var(--accent); cursor: pointer; }
   .inspector .progress-sec { margin-top: 5px; padding: 6px 7px; background: var(--panel2);
@@ -1123,6 +1128,31 @@ function toggleInspectorSec(key) {
   try { localStorage.setItem(ISEC_KEY, JSON.stringify(state)); } catch (e) {}
 }
 
+const IGOAL_KEY = "hytree_inspector_goals";
+function iGoalState() {
+  try { return JSON.parse(localStorage.getItem(IGOAL_KEY) || "{}"); } catch (e) { return {}; }
+}
+function iGoalOpen(gid, summary) {
+  const collapsed = !!iGoalState()[gid];
+  return `<div class="goal-full" data-igoal="${esc(gid)}">
+    <div class="i-goal-head" onclick="toggleInspectorGoal('${esc(gid)}')">
+      <span class="caret" id="igcaret-${esc(gid)}">${collapsed ? "▸" : "▾"}</span>${summary}</div>
+    <div class="i-goal-body"${collapsed ? ' style="display:none"' : ""}>`;
+}
+function iGoalClose() { return `</div></div>`; }
+function toggleInspectorGoal(gid) {
+  const box = document.querySelector(`.inspector .goal-full[data-igoal="${gid}"]`);
+  if (!box) return;
+  const body = box.querySelector(".i-goal-body");
+  const collapsed = body.style.display !== "none";
+  body.style.display = collapsed ? "none" : "";
+  const caret = $("igcaret-" + gid);
+  if (caret) caret.textContent = collapsed ? "▸" : "▾";
+  const state = iGoalState();
+  state[gid] = collapsed ? 1 : 0;
+  try { localStorage.setItem(IGOAL_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
 function inspectorTyping() {
   const a = document.activeElement;
   return !!(a && a.closest && a.closest("#node-inspector")
@@ -1215,7 +1245,8 @@ function renderInspector() {
         : g.status === "failed"
           ? `<button class="ok" onclick="retryAndExec('${esc(g.gid)}','${esc(n.id)}',this)">重试执行</button>`
           : "";
-    return `<div class="goal-full"><div class="goal-intent">${esc(g.intent)}</div>
+    const summary = `${esc(g.gid)} · ${esc(g.status)} · ${esc(g.intent.slice(0, 46))}${g.intent.length > 46 ? "…" : ""}`;
+    return iGoalOpen(g.gid, summary) + `<div class="goal-intent">${esc(g.intent)}</div>
       <div class="goal-btns">${execBtn}
         <button class="primary" onclick="startInspectorEdit('goal','${esc(g.gid)}')">编辑</button></div>
       <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}
@@ -1246,7 +1277,7 @@ function renderInspector() {
       ${showProgress && hasProgress ? `
         ${g.conclusion ? `<div class="progress-sec"><div class="progress-label">结论预览（${g.conclusion.length} 字，完整版见结论文件）</div><div class="progress-body">${esc(g.conclusion.slice(0,300))}${g.conclusion.length>300?"…":""}</div></div>` : ""}
         ${g.trace ? `<div class="progress-sec"><div class="progress-label">工具轨迹（${g.trace.length} 字，完整版见结论文件）</div><div class="progress-body mono">${esc(g.trace.slice(0,300))}${g.trace.length>300?"…":""}</div></div>` : ""}` : ""}
-      </div>`;
+      ` + iGoalClose();
   }).join("")
     : '<div class="row">该节点暂无目标，点上方「＋ 新增目标」</div>';
   h += iSecClose() + iSecOpen("rules", `规范（有效 ${eff.length}）`);
