@@ -26,6 +26,7 @@ import store
 import web
 import executor
 import alerts
+import requeue
 from decide import decide_step, render_state, tree_state_hash, next_tree_id
 from supervise import supervise_step
 from pathlib import Path
@@ -182,6 +183,11 @@ def _scheduler():
                 print(f"[alert] [{a['code']}] {a['msg']}", flush=True)
         except Exception as e:
             print(f"[alert] 检测异常：{e}", flush=True)
+        # 阻塞工具通道就绪后自动重排队，避免由人充当监管
+        try:
+            requeue.check()
+        except Exception as e:
+            print(f"[auto_retry] 检测异常：{e}", flush=True)
         _wait_tick()
 
 
