@@ -142,14 +142,68 @@ def _delegate(args: dict, ctx: dict) -> str:
         return f"错误：子 agent 执行失败 {e}"
 
 
-def _crashsight_mcp(args: dict, ctx: dict) -> str:
-    """调用 CrashSight MCP 的 tools/call，鉴权走本机已配置的 csk_ token。"""
+def _mcp_call(url: str, headers: dict, method: str, params: dict, label: str) -> str:
+    """统一的 MCP tools/call：JSON 或 SSE 响应归一化为文本，错误一律以「错误：」开头。"""
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": method, "arguments": params}}).encode()
+    req = urllib.request.Request(url, data=payload,
+                                 headers={"Content-Type": "application/json",
+                                          "Accept": "application/json, text/event-stream",
+                                          **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            raw = r.read(MAX_OUTPUT * 2).decode("utf-8", errors="replace")
+    except Exception as e:
+        return f"错误：{label} MCP 调用失败 {e}"
+    body = raw
+    if body.lstrip().startswith(("data:", "event:")):
+        for line in body.splitlines():
+            if line.startswith("data:"):
+                body = line[5:].strip()
+                break
+    try:
+        d = json.loads(body)
+        if "error" in d:
+            return "错误：" + json.dumps(d["error"], ensure_ascii=False)[:1000]
+        content = d.get("result", {}).get("content", [])
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
+        return (text or json.dumps(d.get("result"), ensure_ascii=False))[:MAX_OUTPUT]
+    except ValueError:
+        return raw[:MAX_OUTPUT]
+
+
+def _mcp_args(args: dict, label: str) -> tuple[str, dict] | str:
     method = (args.get("method") or "").strip()
     if not method:
-        return "错误：method 必填（CrashSight MCP 工具名）"
+        return f"错误：method 必填（{label} MCP 工具名）"
     params = args.get("params") or {}
     if not isinstance(params, dict):
         return "错误：params 必须是对象"
+    return method, params
+
+
+def _host_mcp(server: str, args: dict, ctx: dict, label: str) -> str:
+    """调用宿主注入的 MCP server（CODEBUDDY_MCP_CONFIG），凭据不落盘、不回显。"""
+    spec = _mcp_args(args, label)
+    if isinstance(spec, str):
+        return spec
+    method, params = spec
+    try:
+        servers = json.loads(os.environ.get("CODEBUDDY_MCP_CONFIG", "{}")).get("mcpServers", {})
+        srv = servers.get(server)
+    except (ValueError, TypeError):
+        srv = None
+    if not srv or not srv.get("url"):
+        return f"错误：宿主未注入 {server} MCP 配置（CODEBUDDY_MCP_CONFIG）"
+    return _mcp_call(srv["url"], srv.get("headers") or {}, method, params, label)
+
+
+def _crashsight_mcp(args: dict, ctx: dict) -> str:
+    """CrashSight MCP，鉴权走本机已配置的 csk_ token。"""
+    spec = _mcp_args(args, "CrashSight")
+    if isinstance(spec, str):
+        return spec
+    method, params = spec
     key = store.get_config("crashsight_api_key", "").strip()
     if not key:
         try:
@@ -158,75 +212,29 @@ def _crashsight_mcp(args: dict, ctx: dict) -> str:
             key = cfg["mcpServers"]["crashsight"]["headers"]["X-CSMCP-API-KEY"]
         except (OSError, ValueError, KeyError, TypeError):
             return "错误：未配置 crashsight_api_key 且本机 mcp.json 不可读"
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                          "params": {"name": method, "arguments": params}}).encode()
-    req = urllib.request.Request("https://crashsight.qq.com/mcp", data=payload,
-                                 headers={"Content-Type": "application/json",
-                                          "Accept": "application/json, text/event-stream",
-                                          "X-CSMCP-API-KEY": key})
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            raw = r.read(MAX_OUTPUT * 2).decode("utf-8", errors="replace")
-    except Exception as e:
-        return f"错误：CrashSight MCP 调用失败 {e}"
-    body = raw
-    if body.lstrip().startswith(("data:", "event:")):
-        for line in body.splitlines():
-            if line.startswith("data:"):
-                body = line[5:].strip()
-                break
-    try:
-        d = json.loads(body)
-        if "error" in d:
-            return "错误：" + json.dumps(d["error"], ensure_ascii=False)[:1000]
-        content = d.get("result", {}).get("content", [])
-        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
-        return (text or json.dumps(d.get("result"), ensure_ascii=False))[:MAX_OUTPUT]
-    except ValueError:
-        return raw[:MAX_OUTPUT]
+    return _mcp_call("https://crashsight.qq.com/mcp", {"X-CSMCP-API-KEY": key},
+                     method, params, "CrashSight")
 
 
 def _tapd_mcp(args: dict, ctx: dict) -> str:
-    """调用宿主注入的 tapd-woa MCP（只读单据/附件），凭据不落盘、不回显。"""
-    method = (args.get("method") or "").strip()
-    if not method:
-        return "错误：method 必填（TAPD MCP 工具名）"
-    params = args.get("params") or {}
-    if not isinstance(params, dict):
-        return "错误：params 必须是对象"
-    try:
-        servers = json.loads(os.environ.get("CODEBUDDY_MCP_CONFIG", "{}")).get("mcpServers", {})
-        srv = servers.get("tapd-woa")
-    except (ValueError, TypeError):
-        srv = None
-    if not srv or not srv.get("url"):
-        return "错误：宿主未注入 tapd-woa MCP 配置（CODEBUDDY_MCP_CONFIG）"
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                          "params": {"name": method, "arguments": params}}).encode()
-    req = urllib.request.Request(srv["url"], data=payload,
-                                 headers={"Content-Type": "application/json",
-                                          "Accept": "application/json, text/event-stream",
-                                          **(srv.get("headers") or {})})
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            raw = r.read(MAX_OUTPUT * 2).decode("utf-8", errors="replace")
-    except Exception as e:
-        return f"错误：TAPD MCP 调用失败 {e}"
-    body = raw
-    if body.lstrip().startswith(("data:", "event:")):
-        for line in body.splitlines():
-            if line.startswith("data:"):
-                body = line[5:].strip()
-                break
-    try:
-        d = json.loads(body)
-        if "error" in d:
-            return "错误：" + json.dumps(d["error"], ensure_ascii=False)[:1000]
-        content = d.get("result", {}).get("content", [])
-        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
-        return (text or json.dumps(d.get("result"), ensure_ascii=False))[:MAX_OUTPUT]
-    except ValueError:
-        return raw[:MAX_OUTPUT]
+    return _host_mcp("tapd-woa", args, ctx, "TAPD")
+
+
+def _iwiki_mcp(args: dict, ctx: dict) -> str:
+    return _host_mcp("iwiki-woa", args, ctx, "iWiki")
+
+
+def _perfsight_mcp(args: dict, ctx: dict) -> str:
+    """PerfSight MCP（QQ 端点 + 个人 Key Bearer 鉴权），只读查询性能数据。"""
+    spec = _mcp_args(args, "PerfSight")
+    if isinstance(spec, str):
+        return spec
+    method, params = spec
+    key = store.get_config("perfsight_api_key", "").strip()
+    if not key:
+        return "错误：未配置 perfsight_api_key（网页运行配置可填）"
+    return _mcp_call("https://api.perfsight.qq.com/mcp",
+                     {"Authorization": "Bearer " + key}, method, params, "PerfSight")
 
 
 REGISTRY = {
@@ -245,6 +253,12 @@ REGISTRY = {
     "tapd_mcp": {"fn": _tapd_mcp,
                  "desc": "调用 TAPD MCP 查询单据/附件（只读，宿主注入鉴权）",
                  "args": "method: string, params?: object"},
+    "iwiki_mcp": {"fn": _iwiki_mcp,
+                  "desc": "调用 iWiki MCP 检索/读取知识库文档（只读，宿主注入鉴权）",
+                  "args": "method: string, params?: object"},
+    "perfsight_mcp": {"fn": _perfsight_mcp,
+                      "desc": "调用 PerfSight MCP 查询帧率/卡顿/性能聚合与逐秒数据（只读）",
+                      "args": "method: string, params?: object"},
 }
 
 

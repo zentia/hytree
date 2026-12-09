@@ -14,8 +14,13 @@ hytree 规范目录 —— 唯一的节点能力抽象。
 
 from __future__ import annotations
 
+import time
+
 import store
 import tools
+
+_CATALOG_CACHE = {"ts": 0.0, "data": None}
+CATALOG_TTL = 1.0
 
 # 内置种子：仅在 rule_catalog 为空时写入一次；之后以 SQLite 为唯一真值源。
 SEED_RULES = {
@@ -41,7 +46,7 @@ SEED_RULES = {
     "concise": {
         "alias": "结论简洁",
         "weight": 0.4,
-        "text": "结论简洁：只写【改动】（改了哪些文件与改动点）与【验收】（可执行验收步骤、未验证项），不写过程复述与原因分析。",
+        "text": "结论简洁：只写【改动】（改了哪些文件与改动点）与【验收】（可执行验收步骤、未验证项）两节。每节分条，每条独立成行并以短标签开头（如「文件：」「命令：」「未验证：」），禁止把单据字段、源码路径、过程复述堆成一大段；若确实没有改动，须在【改动】首行明确写「未改动任何文件」。",
     },
     "cite_paths": {
         "alias": "标注路径出处",
@@ -114,6 +119,31 @@ SEED_RULES = {
                 "bug id 取 /bug/detail/ 后的数字。",
         "tools": ["tapd_mcp"],
     },
+    "connect_iwiki": {
+        "alias": "iWiki 知识库通道",
+        "weight": 0.9,
+        "text": "允许通过 iWiki MCP 只读检索与读取知识库文档作为依据；必须注明文档 id、标题、所属空间与检索词，"
+                "取不到时如实说明阻塞，不得编造文档内容或结论。",
+        "hint": "用 iwiki_mcp 工具，method 为 MCP 工具名、params 为其参数。"
+                "常用：aiSearchDocument({query,limit}) 语义检索；searchDocument 关键词检索；"
+                "getDocument({docid}) 读正文；metadata({docid}) 取元信息；"
+                "getMySpaces({type:'manage'|'favorite'}) / getSpacePageTree 找空间与目录。"
+                "createDocument/saveDocument 等写操作不在本规范范围。",
+        "tools": ["iwiki_mcp"],
+    },
+    "connect_perfsight": {
+        "alias": "PerfSight 性能数据通道",
+        "weight": 0.9,
+        "text": "允许通过 PerfSight MCP 只读查询帧率、卡顿、内存等性能聚合与单局逐秒数据；"
+                "结论必须注明 appId、平台、时间范围与指标口径，取不到时如实说明阻塞，不得编造监控数值。",
+        "hint": "用 perfsight_mcp 工具，method 为 MCP 工具名、params 为其参数。三步："
+                "check_system_status 验连通 → list_user_apps 取 appId → "
+                "conditional_search({userIdList,...}) 找对局，再用 query_single_detail / query_single_kv 取逐秒、"
+                "query_aggregate_data / query_conditional_summary 取聚合，list_condition_metrics 查可用指标。"
+                "端点固定 QQ https://api.perfsight.qq.com/mcp，Bearer Key 走运行配置 perfsight_api_key；"
+                "内网 perfsight.woa.com/mcp 被网关拦，不要用。",
+        "tools": ["perfsight_mcp"],
+    },
     "skill_self_test": {
         "alias": "落地后自测",
         "weight": 0.9,
@@ -147,7 +177,15 @@ ALL_TOOLS = sorted(tools.REGISTRY)   # 工具只引用已有实现的名字
 
 
 def catalog() -> dict:
-    """规范目录以 SQLite 为唯一真值源；空表时用内置种子回填一次。"""
+    """规范目录以 SQLite 为唯一真值源；空表时用内置种子回填一次。
+
+    短 TTL 进程内缓存：一次 HTTP 请求内树遍历会调用本函数上百次，
+    逐次读库会把 /api/overview 与 /api/rules 拖到数秒级。
+    规范写路径调用 invalidate_catalog()，其余情况最迟 1s 自动生效。
+    """
+    now = time.time()
+    if _CATALOG_CACHE["data"] is not None and now - _CATALOG_CACHE["ts"] < CATALOG_TTL:
+        return _CATALOG_CACHE["data"]
     data = store.load_rule_catalog()
     if data:
         # 旧库升级后别名可能为空，用种子回填一次
@@ -157,10 +195,17 @@ def catalog() -> dict:
                 data[k]["alias"] = v["alias"]
                 store.upsert_rule(k, data[k])
                 changed = True
+        _CATALOG_CACHE.update(ts=now, data=data)
         return data
     for k, v in SEED_RULES.items():
         store.upsert_rule(k, v)
-    return store.load_rule_catalog()
+    data = store.load_rule_catalog()
+    _CATALOG_CACHE.update(ts=now, data=data)
+    return data
+
+
+def invalidate_catalog():
+    _CATALOG_CACHE.update(ts=0.0, data=None)
 
 
 def describe() -> str:

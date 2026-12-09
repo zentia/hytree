@@ -60,6 +60,8 @@ SYSTEM_PROMPT = (
     '{"action":"plant","node":"叶子节点id（N开头）","intent":"修复目标描述"}\n'
     '{"action":"consolidate","node":"叶子节点id","keep":"保留的gid",'
     '"drop":["待合并gid",...],"intent":"整合后的目标描述"}\n'
+    '{"action":"consolidate","node":"叶子节点id","keep":"保留的gid",'
+    '"drop":[],"intent":"重新定义后的目标描述"}\n'
     '{"action":"prune","node":"空节点"}\n'
     '{"action":"idle"}\n'
     "\n【约束】\n"
@@ -98,7 +100,15 @@ SYSTEM_PROMPT = (
     "Provider 注册、CLI 校验、配置表等整条链路并自测编译），或在 tune_brief 里列清交付物；"
     "不要视而不见，也不要在教训未消化前反复 expand 同一分支。\n"
     "- 【已执行目标结论摘要】是承载层给出的客观事实：executed 只代表执行流程跑完，"
-    "不代表目标达成。摘要里出现「目标未完全落地」「目标未完成」等措辞时，"
+    "不代表目标达成；[failed] 是承载层判定的语义失败（含职责要求改动、结论却声明未改文件），"
+    "同样是未完成事项，但优先 consolidate 重新定义或 tune_brief 写清交付物，不要简单追加重复副本。"
+    "[执行异常]（超时、通道被拒等）由承载层告警与自动重排队处理，不要为它 plant 补齐目标。"
+    "- 【已执行目标结论摘要】里 [语义失败] 的目标（且该节点未 [熔断]）："
+    "必须用 consolidate 对它做单目标重新定义（drop=[]，keep=该 gid），"
+    "intent 必须写清①要修什么与具体交付物 ②如何验收 ③上次失败原因与本轮策略差异；"
+    "承载层会清空旧结论与判据并把它重新排队。不要 plant 新副本，也不要原样重跑同一 intent，"
+    "更不要用 tune_rules / tune_brief 代替重新定义。"
+    "摘要里出现「目标未完全落地」「目标未完成」等措辞时，"
     "该目标所属节点视为【未完成事项】，必须优先处理：用 plant 在该叶子节点下派发补齐目标"
     "（intent 写清上轮结论里已落地与未落地的部分、本轮需补齐的具体交付物），"
     "或用 tune_brief / tune_rules 把交付物要求写成职责或规范。"
@@ -130,7 +140,8 @@ SYSTEM_PROMPT = (
     "已有职责的节点绝对不要放进 items。每段 brief 必须紧扣该节点标题的含义，"
     "写清工作范围与交付物，不得改成与标题无关的内容。\n"
     "- 【优先做最需维护的一步】按此顺序判断：\n"
-    "  0) 同节点有多份语义重复目标 → consolidate 合并并重新定义（最高优先级）；\n"
+    "  0) [语义失败] 目标 → consolidate 单目标重新定义（drop=[]）；"
+    "同节点有多份语义重复目标 → consolidate 合并并重新定义（最高优先级）；\n"
     "  1) 【已执行目标结论摘要】有未完成事项且该节点未 [熔断] → plant 补齐目标"
     "或 tune_brief / tune_rules 写清交付物；\n"
     "  2) 有游离节点 → 先归类（merge/absorb）；\n"
@@ -157,6 +168,8 @@ _EXT_CACHE = {"ts": 0.0, "text": ""}
 _CHANNEL_CACHE = {"ts": 0.0, "text": ""}
 _CHANNEL_CHECKS = [
     ("CrashSight MCP", "crashsight_mcp", {"method": "who_am_i", "params": {}}),
+    ("iWiki MCP", "iwiki_mcp", {"method": "getMySpaces", "params": {"type": "manage"}}),
+    ("PerfSight MCP", "perfsight_mcp", {"method": "check_system_status", "params": {}}),
 ]
 
 
@@ -329,21 +342,23 @@ _COMPILE_ERR = re.compile(r"CS\d{3,}|修复编译错误|修复编译检查|编�
 
 
 def conclusion_digest(tree: Tree, limit: int = 8) -> str:
-    """承载层客观事实：已执行目标的结论摘要。
+    """承载层客观事实：已结束目标（executed / failed）的结论摘要。
 
-    executed 只代表执行流程完成，不代表目标达成；把结论正文交给监管，
-    避免"结论说没落地、状态却是 executed"这类语义失败漏网。
+    executed 只代表执行流程完成，不代表目标达成；failed 是承载层判定的语义失败。
+    把结论正文交给监管，避免"结论说没落地、状态却是 executed"或失败目标从视野里消失。
     """
     out = []
     for node in tree.nodes.values():
         for gid, g in node.goals.items():
-            if gid.startswith("_") or g.status != "executed" or not g.result:
+            if gid.startswith("_") or g.status not in ("executed", "failed") or not g.result:
                 continue
             head = g.result.split("\n\n[工具轨迹]\n")[0].strip().replace("\n", " ")
             label = f"{g.id} @ {node.node_id}({node.data.get('_title', '')})"
             blocked = any(m in head for m in ("未被本节点规范开启的通道允许",
                                               "工具 run_command 未被", "通道未开放", "仅开放"))
-            out.append(f"- [executed]{' [通道阻塞]' if blocked else ''} {label}：{head[:220]}")
+            kind = "[语义失败]" if g.achieved == "failed" else (
+                "[执行异常]" if g.status == "failed" else "")
+            out.append(f"- [{g.status}]{kind}{' [通道阻塞]' if blocked else ''} {label}：{head[:220]}")
     return "\n".join(out[:limit]) or "（无）"
 
 
@@ -522,6 +537,8 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
         node = tree.nodes.get(nid)
         if node is None:
             return f"consolidate 无效：{nid} 不存在"
+        if node.children:
+            return f"consolidate 无效：{nid} 不是叶子节点（父节点不承接执行目标）"
         keep = (action.get("keep") or "").strip()
         drop = action.get("drop") or []
         intent = (action.get("intent") or "").strip()
@@ -529,8 +546,12 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
             return f"consolidate 无效：保留目标 {keep} 不在 {nid}"
         if not intent:
             return "consolidate 无效：整合后的 intent 为空"
-        if not isinstance(drop, list) or not drop:
-            return "consolidate 无效：drop 必须是非空 gid 列表"
+        if not isinstance(drop, list):
+            return "consolidate 无效：drop 必须是 gid 列表"
+        g = node.goals[keep]
+        if not drop and (g.status not in ("failed", "executed") or g.achieved == "verified"):
+            return (f"consolidate 跳过：单目标重新定义只适用于未达成的 failed/executed 目标"
+                    f"（{keep} 当前 {g.status}/{g.achieved or '未判定'}）")
         done = []
         for gid in drop:
             if gid == keep or gid not in node.goals:
@@ -538,19 +559,20 @@ def apply_supervise_action(tree: Tree, action: dict) -> str:
             if store.delete_goal(gid):
                 del node.goals[gid]
                 done.append(gid)
-        if not done:
+        if drop and not done:
             return f"consolidate 跳过：{nid} 无可合并目标"
-        g = node.goals[keep]
         g.intent = intent
-        fields = {"intent": intent}
-        # 重新定义后若达成判据未通过，回到待办，让整合后的目标真正被执行
-        if g.status == "executed" and g.achieved != "verified":
+        g.success_criteria = []
+        fields = {"intent": intent, "success_criteria": []}
+        # 重新定义后若达成判据未通过，回到待办，让重新定义的目标真正被执行
+        if g.status in ("executed", "failed") and g.achieved != "verified":
             g.status, g.result = "pending", ""
             g.achieved, g.achieved_by = "", ""
             fields.update(status="pending", result="", achieved="", achieved_by="")
         store.update_goal(keep, **fields)
-        return (f"监管：{nid} 合并 {','.join(done)} → {keep}，重新定义 intent"
-                f"（状态 {g.status}）：{intent[:80]}")
+        head = (f"监管：{nid} 合并 {','.join(done)} → {keep}，重新定义 intent"
+                if done else f"监管：{nid} 重新定义 {keep}（单目标，drop=[]）")
+        return f"{head}（状态 {g.status}）：{intent[:80]}"
 
     if kind == "merge":
         a, b = action.get("node_a"), action.get("node_b")

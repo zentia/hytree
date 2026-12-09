@@ -249,6 +249,7 @@ def _load_from_conn(conn: sqlite3.Connection) -> Tree:
 
 
 # --- 公开接口（签名与旧版一致） -------------------------------------------
+@readonly_retry
 def save(tree: Tree, path: Path | None = None):
     """全量快照写入（原子事务）。"""
     conn = _connect()
@@ -270,6 +271,7 @@ def load(path: Path | None = None) -> Tree:
         conn.close()
 
 
+@readonly_retry
 def mutate(fn: Callable[[Tree], None]) -> Tree:
     """在单个 IMMEDIATE 事务内 load→fn→save，保证并发安全（不会丢并发 add）。"""
     conn = _connect()
@@ -318,6 +320,7 @@ def get_active_run() -> str | None:
         conn.close()
 
 
+@readonly_retry
 def create_run() -> str:
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
     conn = _connect()
@@ -330,6 +333,7 @@ def create_run() -> str:
     return run_id
 
 
+@readonly_retry
 def append_tick(run_id: str, tick: int, action: dict, msg: str):
     conn = _connect()
     try:
@@ -342,6 +346,7 @@ def append_tick(run_id: str, tick: int, action: dict, msg: str):
         conn.close()
 
 
+@readonly_retry
 def finish_run(run_id: str, status: str):
     conn = _connect()
     try:
@@ -372,6 +377,7 @@ def get_cache(key: str, kind: str) -> dict | None:
         conn.close()
 
 
+@readonly_retry
 def put_cache(key: str, kind: str, payload: dict):
     conn = _connect()
     try:
@@ -383,6 +389,7 @@ def put_cache(key: str, kind: str, payload: dict):
         conn.close()
 
 
+@readonly_retry
 def clear_cache():
     conn = _connect()
     try:
@@ -538,6 +545,7 @@ def finish_progress(gid: str, status: str):
         conn.close()
 
 
+@readonly_retry
 def recover_progress() -> int:
     """服务重启时把残留的 running 目标放回 pending，轨迹标记为中断。"""
     conn = _connect()
@@ -588,6 +596,7 @@ def get_config(key: str, default: str = "") -> str:
         conn.close()
 
 
+@readonly_retry
 def set_config(key: str, value: str) -> bool:
     conn = _connect()
     try:
@@ -612,6 +621,7 @@ def load_rule_catalog() -> dict:
         conn.close()
 
 
+@readonly_retry
 def upsert_rule(rule_id: str, fields: dict) -> bool:
     conn = _connect()
     try:
@@ -629,6 +639,7 @@ def upsert_rule(rule_id: str, fields: dict) -> bool:
         conn.close()
 
 
+@readonly_retry
 def delete_rule(rule_id: str) -> bool:
     conn = _connect()
     try:
@@ -639,6 +650,7 @@ def delete_rule(rule_id: str) -> bool:
         conn.close()
 
 
+@readonly_retry
 def add_tree_op(payload: dict):
     conn = _connect()
     try:
@@ -670,6 +682,7 @@ def clear_tree_ops(seqs: list[int]):
         conn.close()
 
 
+@readonly_retry
 def set_node_rules(nid: str, ids: list[str]) -> bool:
     """人工修改节点规范：局部更新 data["_rules"]，并写显式变更记录。
 
@@ -757,6 +770,7 @@ def cache_size() -> int:
         conn.close()
 
 
+@readonly_retry
 def log_service(ts: str, run_id: str | None, tick: int | None,
                 action: str, msg: str, elapsed: float, api_calls: int = 0,
                 prompt_len: int = 0):

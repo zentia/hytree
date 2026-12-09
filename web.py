@@ -176,12 +176,15 @@ def define_rule(rule_id: str, fields: dict) -> dict:
             "hint": fields.get("hint", ""), "tools": ok_tools,
             "plugin": fields.get("plugin", ""), "alias": fields.get("alias", "")}
     store.upsert_rule(rule_id, body)
+    rules.invalidate_catalog()
     return {"ok": True, "id": rule_id, "rule": body, "invalid_tools": bad_tools}
 
 
 def remove_rule(rule_id: str) -> dict:
     rules.catalog()
-    return {"ok": store.delete_rule(rule_id), "id": rule_id}
+    ok = store.delete_rule(rule_id)
+    rules.invalidate_catalog()
+    return {"ok": ok, "id": rule_id}
 
 
 def set_rules(nid: str, ids) -> dict:
@@ -311,7 +314,9 @@ def config() -> dict:
             "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900",
             "external_facts_command": store.get_config("external_facts_command", ""),
             "external_facts_file": store.get_config("external_facts_file", ""),
-            "external_facts_ttl": store.get_config("external_facts_ttl", "") or "600"}
+            "external_facts_ttl": store.get_config("external_facts_ttl", "") or "600",
+            "perfsight_key_set": bool(store.get_config("perfsight_api_key", "").strip()),
+            "perfsight_key_hint": store.get_config("perfsight_api_key", "").strip()[:8]}
 
 
 def set_config(body: dict) -> dict:
@@ -372,6 +377,8 @@ def set_config(body: dict) -> dict:
     for key in ("external_facts_command", "external_facts_file"):
         if key in body:
             store.set_config(key, (body.get(key) or "").strip())
+    if (body.get("perfsight_api_key") or "").strip():
+        store.set_config("perfsight_api_key", body["perfsight_api_key"].strip())
     if "external_facts_ttl" in body:
         t = (body.get("external_facts_ttl") or "").strip()
         try:

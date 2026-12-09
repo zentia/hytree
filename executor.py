@@ -113,18 +113,26 @@ SELF_CHECK_NOWRITE_MARKS = (
 )
 # 只读型目标本就不该改文件，声明"无写入"属于正常结论，豁免第三类
 SELF_CHECK_READONLY_MARKS = ("本次为只读检查", "只读检查", "只读目标", "不改代码")
+# 职责要求落地改动；结论的【改动】段却声明没改 → 语义失败，不看模型自称完成与否
+DUTY_CHANGE_MARKS = ("修复", "落地修复", "修改", "改动", "实现", "补齐代码",
+                     "新增", "合线", "调整", "提交")
+NO_CHANGE_MARKS = ("未改动任何文件", "没有改动任何文件", "未修改任何文件",
+                   "无代码改动", "未落地修复代码", "未执行任何修改", "未做任何修改")
 
 
-def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
+def conclusion_self_check(goal: Goal, node: Node | None = None) -> tuple[bool, str] | None:
     """承载层结论级自检：不依赖模型自觉，抓结论里承认没落地/工具被拒/无写入改动的措辞。
 
     探测范围 = 结论开头 120 字 + 【验收】段前 600 字（工具被拒常写在"未验证项"里）；
     只读型目标豁免"声明无写入改动"，避免把正常的只读检查判成失败。
+    node 传入时额外做职责-结论冲突检查：职责要求修复/落地，【改动】段却声明未改动文件。
     """
     head = goal.result.split("\n\n[工具轨迹]\n")[0].strip()
     verify = head[head.index("【验收】"):][:600] if "【验收】" in head else ""
     probe = head[:120] + "\n" + verify
-    readonly = any(m in probe for m in SELF_CHECK_READONLY_MARKS)
+    duty = ((goal.intent or "") + " " + (node.brief if node else ""))
+    readonly = any(m in probe for m in SELF_CHECK_READONLY_MARKS) or any(
+        m in duty for m in SELF_CHECK_READONLY_MARKS)
     # 先查更具体的"工具被拒"，避免被同段里泛化的"无法完成"抢先命中
     hit = next((m for m in SELF_CHECK_REJECT_MARKS if m in probe), None)
     kind = "工具通道被拒绝"
@@ -134,6 +142,11 @@ def conclusion_self_check(goal: Goal) -> tuple[bool, str] | None:
     if hit is None and not readonly:
         hit = next((m for m in SELF_CHECK_NOWRITE_MARKS if m in probe), None)
         kind = "声明无写入改动"
+    if hit is None and not readonly and node is not None and any(
+            m in duty for m in DUTY_CHANGE_MARKS):
+        change = head[head.index("【改动】"):][:400] if "【改动】" in head else head[:240]
+        hit = next((m for m in NO_CHANGE_MARKS if m in change), None)
+        kind = "职责-结论冲突：职责要求修复/落地，结论声明未改动文件"
     if hit is None:
         return None
     return False, f"结论自检命中「{hit}」（{kind}）：{head[:300]}"
@@ -213,7 +226,7 @@ def execute_node(tree: Tree, node_id: str) -> dict:
             if not passed:
                 ok = False
                 store.add_lesson(gid, node_id, goal.intent, "承载层验收命令未通过", vout[:4000])
-        c = conclusion_self_check(goal)
+        c = conclusion_self_check(goal, node)
         if c is not None:
             cpassed, cout = c
             block = f"\n\n[结论自检]\n{'通过' if cpassed else '未通过'}：{cout}"

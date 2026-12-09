@@ -27,6 +27,7 @@ import web
 import executor
 import alerts
 import requeue
+import result_view
 from decide import decide_step, render_state, tree_state_hash, next_tree_id
 from supervise import supervise_step
 from pathlib import Path
@@ -156,8 +157,11 @@ def _scheduler():
                     _step()
             except Exception as e:
                 _decide_failures["n"] += 1
-                store.log_service(datetime.now().isoformat(), None, None,
-                                  "error", str(e), 0.0)
+                try:
+                    store.log_service(datetime.now().isoformat(), None, None,
+                                      "error", str(e), 0.0)
+                except Exception as le:
+                    print(f"[scheduler error] 日志写入失败：{le}", flush=True)
                 print(f"[scheduler error] {e}", flush=True)
                 # 决策/监管模型 API 连续失败时，承载层直接执行 pending 目标，
                 # 不让"模型调不通"成为执行体的单点阻塞。
@@ -175,8 +179,11 @@ def _scheduler():
                             print(f"[direct exec] {nid} → {r.get('count', 0)} 个目标",
                                   flush=True)
                     except Exception as ee:
-                        store.log_service(datetime.now().isoformat(), None, None,
-                                          "error", f"承载层直达执行失败：{ee}", 0.0)
+                        try:
+                            store.log_service(datetime.now().isoformat(), None, None,
+                                              "error", f"承载层直达执行失败：{ee}", 0.0)
+                        except Exception as le:
+                            print(f"[direct exec] 日志写入失败：{le}", flush=True)
         # 运行时硬告警：纯读检测、不持决策锁，不影响调度继续
         try:
             for a in alerts.check():
@@ -235,23 +242,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            css = ("body{background:#0f1115;color:#e6e6e6;font:14px/1.75 system-ui,"
-                   "'Microsoft YaHei',sans-serif;margin:0;padding:32px 24px 80px}"
-                   ".wrap{max-width:1080px;margin:0 auto}"
-                   "h1{font-size:20px;margin:0 0 12px;color:#8ab4f8}"
-                   ".bar{margin-bottom:18px}a{color:#8ab4f8;text-decoration:none;"
-                   "border:1px solid #333;border-radius:6px;padding:5px 12px;margin-right:8px}"
-                   "pre{white-space:pre-wrap;word-break:break-word;background:#171a21;"
-                   "border:1px solid #262b36;border-radius:8px;padding:20px 22px;"
-                   "font:13px/1.8 ui-monospace,Consolas,'Microsoft YaHei',monospace}")
-            page = ("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
-                    f"<title>{html.escape(gid)} · 执行结论</title><style>{css}</style></head>"
-                    f"<body><div class=\"wrap\"><h1>{html.escape(gid)} · 执行结论</h1>"
-                    "<div class=\"bar\">"
-                    f"<a href=\"/result/{html.escape(gid)}.md\" download>下载 .md</a>"
-                    f"<a href=\"javascript:location.reload()\">刷新</a></div>"
-                    f"<pre>{html.escape(body.decode('utf-8', errors='replace'))}</pre>"
-                    "</div></body></html>")
+            goal, node = None, None
+            try:
+                for n in store.load().nodes.values():
+                    if gid in n.goals:
+                        goal, node = n.goals[gid], n
+                        break
+            except Exception:
+                pass
+            page = result_view.render(gid, body.decode("utf-8", errors="replace"), goal, node)
             data = page.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

@@ -78,6 +78,22 @@
   section > h2 .spacer { flex: 1; }
   section > h2 button { font-size: 12px; padding: 3px 10px; }
   .count { background: var(--chip); border-radius: 8px; padding: 0 7px; font-size: 12px; color: var(--fg); }
+  #tree-section > h2 { flex-wrap: wrap; }
+  .node-search { position: relative; flex: 0 1 300px; min-width: 140px; display: flex; align-items: center; gap: 6px; }
+  .node-search input[type=text] { flex: 1; min-width: 0; width: 100%; padding: 4px 8px;
+    font-size: 12px; font-weight: 400; letter-spacing: normal; color: var(--fg); }
+  .node-search .search-count { font-size: 11px; color: var(--muted); white-space: nowrap; font-weight: 400; letter-spacing: normal; }
+  .search-results { position: absolute; left: 0; top: 100%; z-index: 60; width: 100%;
+    min-width: 230px; max-height: 280px; overflow: auto; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px #0008; }
+  .search-results .sr-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px;
+    cursor: pointer; font-size: 12px; font-weight: 400; letter-spacing: normal; color: var(--fg);
+    overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+  .search-results .sr-item:last-child { border-bottom: 0; }
+  .search-results .sr-item:hover, .search-results .sr-item.on { background: var(--chip); }
+  .search-results .sr-item b { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .search-results .sr-item span { color: var(--muted); min-width: 0; }
+  .node-card.search-hit { outline: 2px solid var(--accent); outline-offset: 2px; }
   .feed { display: flex; gap: 8px; }
   input[type=text], select { flex: 1; min-width: 0; max-width: 100%; background: var(--bg); color: var(--fg);
     border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: inherit; }
@@ -300,6 +316,12 @@
     <div class="stage">
       <section id="tree-section" style="flex:1; display:flex; flex-direction:column; margin-bottom:0;">
         <h2>
+          <div class="node-search">
+            <input type="text" id="node-search-input" placeholder="查找节点：编号 / 名称" autocomplete="off"
+                   oninput="searchInput()" onkeydown="searchKey(event)" />
+            <span class="search-count" id="search-count"></span>
+            <div class="search-results" id="search-results" style="display:none"></div>
+          </div>
           <span class="spacer"></span>
           <button onclick="zoomBy(1/1.2)" title="缩小">−</button>
           <span class="w" id="zoom-label">100%</span>
@@ -377,6 +399,12 @@
               <button class="primary" onclick="saveExternalFacts()">应用</button>
             </div>
             <div class="hint" id="cfg-exthint"></div>
+            <div class="hint" style="margin-top:8px">通道凭据：PerfSight MCP 走 QQ 端点 + Bearer Key（内网端点被网关拦）；iWiki / TAPD 走宿主注入鉴权，无需配置。Key 不回显、不进日志，留空不修改。</div>
+            <div class="feed">
+              <input type="text" id="cfg-perfsight-key" placeholder="留空不修改；填 mcp_ 开头 Key" />
+              <button class="primary" onclick="saveChannels()">应用</button>
+            </div>
+            <div class="hint" id="cfg-channelhint"></div>
             <div class="hint" style="margin-top:6px">一键预设：</div>
             <div class="feed" id="cfg-presets"></div>
           </div>
@@ -705,6 +733,10 @@ function renderCanvas(tree) {
     document.querySelectorAll(".node-card").forEach(c =>
       c.classList.toggle("selected-card", c.dataset.id === _selectedNode));
   }
+  if (_searchHit) {
+    document.querySelectorAll(".node-card").forEach(c =>
+      c.classList.toggle("search-hit", c.dataset.id === _searchHit));
+  }
   // 框选选中态在卡片重建后需要重新应用（若仍有选中）
   applyBoxSelected();
   applyView();
@@ -985,8 +1017,17 @@ async function ctxCreate(parent, x, y) {
   closeCanvasMenu();
   const r = await api("/api/tree/edit", {op: "create", node: "", parent: parent || ""});
   if (r.ok && r.op && r.op.node) {
-    _pos[r.op.node] = {x: Math.round(x), y: Math.round(y)};
+    const nid = r.op.node;
+    _pos[nid] = {x: Math.round(x), y: Math.round(y)};
     savePos();
+    const node = {id: nid, layer: 0, depth: 0, model: null, title: "", brief: "",
+                  manual: true, rules: [], effective_rules: [], category: "",
+                  goals: [], children: []};
+    const p = parent ? findTreeNode(_canvasTree, parent) : null;
+    if (p) { node.layer = (p.layer || 0) + 1; p.children.push(node); }
+    else _canvasTree.push(node);
+    _nodeIds.push(nid);
+    if (!expandAncestors(nid)) renderCanvas(_canvasTree);
   }
   $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
   $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
@@ -1112,6 +1153,120 @@ function closeInspector() {
   const el = $("node-inspector");
   if (el) el.style.display = "none";
   document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
+}
+
+let _searchMatches = [], _searchIdx = -1, _searchHit = "";
+
+function searchNodes(q) {
+  const s = (q || "").trim().toLowerCase();
+  if (!s) return [];
+  const all = [];
+  const walk = (nodes, parent) => {
+    for (const n of nodes || []) {
+      all.push({id: n.id, title: n.title || "", parent});
+      walk(n.children, n.id);
+    }
+  };
+  walk(_canvasTree, "");
+  const rank = n => {
+    const id = n.id.toLowerCase(), t = n.title.toLowerCase();
+    if (id === s) return 0;
+    if (id.startsWith(s)) return 1;
+    if (t === s) return 2;
+    if (t.startsWith(s)) return 3;
+    if (id.includes(s)) return 4;
+    if (t.includes(s)) return 5;
+    return -1;
+  };
+  return all.map(n => ({...n, r: rank(n)})).filter(n => n.r >= 0)
+            .sort((a, b) => a.r - b.r || a.id.localeCompare(b.id));
+}
+
+function searchRender() {
+  const box = $("search-results"), cnt = $("search-count");
+  if (!box || !cnt) return;
+  if (!_searchMatches.length) {
+    box.style.display = "none"; box.innerHTML = "";
+    cnt.textContent = ($("node-search-input").value || "").trim() ? "无匹配" : "";
+    return;
+  }
+  box.innerHTML = _searchMatches.slice(0, 10).map((n, i) =>
+    `<div class="sr-item${i === _searchIdx ? " on" : ""}" onclick="gotoNode('${esc(n.id)}')">` +
+    `<b>${esc(n.id)}</b><span>${esc(n.title || "（无标题）")}</span></div>`).join("");
+  box.style.display = "block";
+  cnt.textContent = `${_searchMatches.length} 个匹配`;
+}
+
+function searchInput() {
+  _searchMatches = searchNodes($("node-search-input").value);
+  _searchIdx = _searchMatches.length ? 0 : -1;
+  searchRender();
+}
+
+function searchKey(e) {
+  if (e.key === "Escape") { $("search-results").style.display = "none"; return; }
+  if (!_searchMatches.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    _searchIdx = (_searchIdx + (e.key === "ArrowDown" ? 1 : -1) + _searchMatches.length)
+                 % _searchMatches.length;
+    searchRender(); return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    gotoNode(_searchMatches[Math.max(0, _searchIdx)].id);
+  }
+}
+
+function expandAncestors(nid) {
+  const parentOf = {};
+  const build = (nodes, p) => {
+    for (const n of nodes || []) { parentOf[n.id] = p; build(n.children, n.id); }
+  };
+  build(_canvasTree, "");
+  let cur = parentOf[nid], changed = false;
+  while (cur) { if (_collapsed.delete(cur)) changed = true; cur = parentOf[cur]; }
+  if (changed) {
+    try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+    renderCanvas(_canvasTree);
+  }
+  return changed;
+}
+
+function findTreeNode(nodes, id) {
+  for (const n of nodes || []) {
+    if (n.id === id) return n;
+    const hit = findTreeNode(n.children, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function centerNode(nid) {
+  const p = _pos[nid], box = $("tree").getBoundingClientRect();
+  if (!p || !box) return;
+  _pan.x = box.width / 2 - (p.x + NODE_W / 2) * _zoom;
+  _pan.y = box.height / 2 - (p.y + 40) * _zoom;
+  applyView(); saveView();
+}
+
+function gotoNode(nid) {
+  _searchHit = nid;
+  expandAncestors(nid);
+  centerNode(nid);
+  selectNode(nid);
+  document.querySelectorAll(".node-card").forEach(c => {
+    c.classList.toggle("search-hit", c.dataset.id === nid);
+    c.classList.toggle("selected-card", c.dataset.id === nid);
+  });
+  const i = _searchMatches.findIndex(n => n.id === nid);
+  $("search-results").style.display = "none";
+  if (i >= 0) {
+    $("search-count").textContent = `${i + 1}/${_searchMatches.length} · ${nid}`;
+    _searchIdx = (i + 1) % _searchMatches.length;
+  } else {
+    $("search-count").textContent = nid;
+  }
 }
 
 // codebuddy --help 的 --model 列表（v5.12.3 快照），服务未返回 codebuddy_models 时兜底
@@ -1767,6 +1922,7 @@ async function loadConfig() {
   $("cfg-extfile").value = r.external_facts_file || "";
   $("cfg-extttl").value = r.external_facts_ttl || "600";
   extHint(r);
+  channelHint(r);
   wbSupHint(r);
   wbHint(r);
   cfgHint(r);
@@ -1799,7 +1955,7 @@ function wbHint(r) {
 async function applyConfig(patch) {
   const r = await api("/api/config/set", patch);
   if (!r.ok) { $("cfg-hint").textContent = r.error; return null; }
-  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r); extHint(r);
+  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r); extHint(r); channelHint(r);
   return r;
 }
 function saveWorkspace() {
@@ -1837,6 +1993,14 @@ function saveExternalFacts() {
   return applyConfig({external_facts_command: $("cfg-extcmd").value,
                       external_facts_file: $("cfg-extfile").value,
                       external_facts_ttl: $("cfg-extttl").value});
+}
+function channelHint(r) {
+  $("cfg-channelhint").textContent = r.perfsight_key_set
+    ? `PerfSight Key 已配置（${r.perfsight_key_hint}…，不回显）；iWiki / TAPD 走宿主注入鉴权`
+    : "PerfSight Key 未配置（perfsight_mcp 会报未配置）；iWiki / TAPD 走宿主注入鉴权";
+}
+function saveChannels() {
+  return applyConfig({perfsight_api_key: $("cfg-perfsight-key").value});
 }
 
 // 恢复侧边栏状态（默认收起）

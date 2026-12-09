@@ -21,6 +21,8 @@ import store
 _BLOCK_TO_TOOL = {
     "TAPD": "tapd_mcp",
     "CrashSight": "crashsight_mcp",
+    "iWiki": "iwiki_mcp",
+    "PerfSight": "perfsight_mcp",
 }
 # 出现这些措辞说明是"没做完/被拒/超时"，不属于通道阻塞，不自动重排
 _EXCLUDE = ("目标未完全落地", "未实际落地", "permission prompts are not available",
