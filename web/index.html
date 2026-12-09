@@ -1091,9 +1091,41 @@ function closeInspector() {
   document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
 }
 
+function inspectorTyping() {
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest("#node-inspector")
+    && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"));
+}
+
+// 详情面板会被 8s 自动刷新与 1s 进度轮询重绘，先存下所有输入框的值与焦点，重绘后回填
+function captureInspectorInputs(el) {
+  const saved = {};
+  el.querySelectorAll("input[id], textarea[id], select[id]").forEach(x => {
+    let sel = null;
+    try { sel = x.selectionStart; } catch (e) {}
+    saved[x.id] = {v: x.value, focus: x === document.activeElement, sel};
+  });
+  return saved;
+}
+
+function restoreInspectorInputs(saved) {
+  for (const [id, s] of Object.entries(saved)) {
+    const x = document.getElementById(id);
+    if (!x) continue;
+    x.value = s.v;
+    if (s.focus) {
+      x.focus();
+      if (x.tagName !== "SELECT") {
+        try { x.setSelectionRange(s.sel, s.sel); } catch (e) {}
+      }
+    }
+  }
+}
+
 function renderInspector() {
   const el = $("node-inspector");
   if (!el) return;
+  const saved = captureInspectorInputs(el);
   const n = _flat.find(x => x.id === _selectedNode);
   if (!n) { el.style.display = "none"; return; }
   const nd = n.node, d = _ruleDetail[n.id] || {};
@@ -1204,6 +1236,7 @@ function renderInspector() {
     ${_openTreeEdit.has(n.id) ? treeEditHtml(nd) : ""}</div>`;
   el.innerHTML = h;
   el.style.display = "block";
+  restoreInspectorInputs(saved);
 }
 
 function toggleSidebar() {
@@ -1380,7 +1413,8 @@ async function refresh(force = false) {
     _pendingForce = _pendingForce || force;
     return;
   }
-  if (!force && (_executing || _editing || _drag || _link || _panning || _inspectorEdit)) return;
+  if (!force && (_executing || _editing || _drag || _link || _panning
+                 || _inspectorEdit || inspectorTyping())) return;
   _refreshing = true;
   try {
     const [o, r, l, gs, rs, pg] = await Promise.all([
@@ -1442,7 +1476,7 @@ async function refresh(force = false) {
       }).join("");
     }
     // 编辑集中在详情面板，刷新后必须同步面板内容
-    if (_selectedNode && !_inspectorEdit) renderInspector();
+    if (_selectedNode && !_inspectorEdit && !inspectorTyping()) renderInspector();
   } catch (e) {
     $("badge").textContent = "服务不可达"; $("badge").className = "badge halt";
   } finally {
@@ -1578,7 +1612,7 @@ function applyProgress(p) {
   if (key === _progressKey) return;
   _progressKey = key;
   if (_canvasTree.length && !_drag && !_link && !_panning) renderCanvas(_canvasTree);
-  if (_selectedNode && !_inspectorEdit) renderInspector();
+  if (_selectedNode && !_inspectorEdit && !inspectorTyping()) renderInspector();
 }
 
 function execGoal(nid, btn) { return runExec({node: nid}, nid, btn); }
