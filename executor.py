@@ -272,7 +272,13 @@ def execute_parallel(tree: Tree, node_ids: list[str], max_workers: int = 3) -> d
             try:
                 done.update(f.result())
             except Exception as e:
-                print(f"[exec] 并行节点 {nid} 失败：{e}", flush=True)
+                msg = f"[exec] 并行节点 {nid} 失败：{e}"
+                print(msg, flush=True)
+                try:
+                    store.log_service(datetime.now().isoformat(), None, None,
+                                      "exec_node_error", msg, 0.0)
+                except Exception:
+                    pass
     return done
 
 

@@ -392,6 +392,7 @@ def clear_cache():
         conn.close()
 
 
+@readonly_retry
 def update_goal(gid: str, expected: set[str] | None = None, **fields) -> bool:
     """局部更新单个 Goal，不做全量快照覆盖。
 
@@ -437,6 +438,7 @@ def clear_deletions(gids: list[str]):
         conn.close()
 
 
+@readonly_retry
 def add_lesson(gid: str, nid: str, intent: str, reason: str, result: str):
     conn = _connect()
     try:
@@ -499,6 +501,7 @@ def find_goal(gid: str) -> dict | None:
         conn.close()
 
 
+@readonly_retry
 def start_progress(gid: str, nid: str):
     conn = _connect()
     try:
@@ -509,6 +512,7 @@ def start_progress(gid: str, nid: str):
         conn.close()
 
 
+@readonly_retry
 def append_progress(gid: str, line: str):
     conn = _connect()
     try:
@@ -524,6 +528,7 @@ def append_progress(gid: str, line: str):
         conn.close()
 
 
+@readonly_retry
 def finish_progress(gid: str, status: str):
     conn = _connect()
     try:
