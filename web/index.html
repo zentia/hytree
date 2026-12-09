@@ -116,6 +116,7 @@
                         font-size: 12px; padding: 6px 8px; }
   .inspector { position: absolute; right: 12px; top: 12px; width: 292px; z-index: 20;
     max-height: calc(100% - 24px); overflow: auto; cursor: default;
+    box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word;
     background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px;
     padding: 10px 12px; font-size: 12px; box-shadow: 0 6px 20px #0008; }
   .inspector h3 { margin: 0 0 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
@@ -142,7 +143,8 @@
   .inspector .progress-body.mono { font-family: ui-monospace, Consolas, monospace;
     font-size: 10px; color: var(--muted); }
   .inspector .brief-full { margin: 4px 0; padding: 6px 8px; background: var(--bg);
-    border-radius: 5px; color: var(--fg); white-space: pre-wrap; }
+    border-radius: 5px; color: var(--fg); white-space: pre-wrap;
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0; max-width: 100%; }
   .inspector .edit-box { margin-top: 6px; }
   .inspector .edit-box #ie-input { display: block; width: 100%; box-sizing: border-box;
     min-width: 0; font-size: 12px; line-height: 1.6; resize: vertical; }
