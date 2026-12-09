@@ -7,6 +7,8 @@ hytree Web 控制台 —— 后端数据聚合（只读 + 验收动作）。
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 from pathlib import Path
 
 import store
@@ -249,6 +251,44 @@ CONFIG_PRESETS = [
 ]
 
 
+_CB_MODELS: list[str] | None = None
+# codebuddy --help 的 --model 支持列表（v5.12.3 快照），解析不到时兜底。
+_CB_MODELS_FALLBACK = [x.strip() for x in (
+    "claude-sonnet-5, claude-sonnet-5-1m, claude-sonnet-4.6, claude-sonnet-4.6-1m, "
+    "claude-opus-5, claude-opus-4.8, claude-opus-4.8-1m, claude-opus-4.7, claude-opus-4.7-1m, "
+    "claude-opus-4.6, claude-opus-4.6-1m, gemini-3.1-pro, gemini-3.5-flash, "
+    "gpt-6-astra, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, "
+    "gpt-5.3-codex, glm-5.3-ioa, glm-5.3-flash-ioa, glm-5.3-flashx, glm-5.2-ioa, "
+    "glm-5.2-internal-ioa, glm-5v-turbo-ioa, minimax-m3-ioa, minimax-m2.7-ioa, "
+    "kimi-k3-ioa, kimi-k2.8-preview, kimi-k2.7-ioa, kimi-k2.6-ioa, "
+    "hy4-preview-ioa, hy3-ioa, echo, deepseek-v4.1-flash, deepseek-v4-pro-ioa"
+).split(",") if x.strip()]
+
+
+def _parse_cb_models() -> list[str]:
+    """尝试从 codebuddy --help 解析模型 ID；Windows 的 npm shim 是 .CMD，需走 shell。"""
+    import shutil
+    exe = shutil.which("codebuddy") or os.path.expandvars(r"%APPDATA%\npm\codebuddy.CMD")
+    if not exe:
+        return []
+    try:
+        p = subprocess.run(f'"{exe}" --help', shell=True, capture_output=True,
+                           text=True, timeout=15)
+        text = (p.stdout or "") + (p.stderr or "")
+        m = re.search(r"Currently supported:\s*\(([^)]*)\)", text)
+        return [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+    except Exception:
+        return []
+
+
+def cb_models() -> list[str]:
+    """codebuddy --model 可选项，模块级缓存；解析失败用快照兜底。"""
+    global _CB_MODELS
+    if _CB_MODELS is None:
+        _CB_MODELS = _parse_cb_models() or list(_CB_MODELS_FALLBACK)
+    return _CB_MODELS
+
+
 def config() -> dict:
     """运行配置；workspace 以 tools.workspace() 当前实际生效值为准。"""
     return {"workspace": str(tools.workspace()),
@@ -262,6 +302,7 @@ def config() -> dict:
             "workbuddy_cli_timeout": store.get_config("workbuddy_cli_timeout", "") or "900",
             "codebuddy_extra_args": store.get_config("codebuddy_extra_args", ""),
             "codebuddy_model": store.get_config("codebuddy_model", ""),
+            "codebuddy_models": cb_models(),
             "workbuddy_supervisor_command": store.get_config("workbuddy_supervisor_command", ""),
             "workbuddy_supervisor_timeout": store.get_config("workbuddy_supervisor_timeout", "") or "900",
             "external_facts_command": store.get_config("external_facts_command", ""),

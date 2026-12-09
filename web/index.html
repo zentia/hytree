@@ -353,7 +353,7 @@
               <input type="text" id="cfg-cbargs" placeholder="额外参数（默认 --permission-mode bypassPermissions）" />
             </div>
             <div class="feed">
-              <input type="text" id="cfg-cbmodel" placeholder="CLI 模型 ID（留空用默认，如 hy4-preview-ioa / gpt-5.4 / echo）" />
+              <select id="cfg-cbmodel"></select>
               <button class="primary" onclick="saveWorkbuddy()">应用</button>
             </div>
             <div class="hint" id="cfg-wbhint"></div>
@@ -1109,6 +1109,15 @@ function closeInspector() {
   document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
 }
 
+// codebuddy --help 的 --model 列表（v5.12.3 快照），服务未返回 codebuddy_models 时兜底
+const CB_MODELS = ("claude-sonnet-5,claude-sonnet-5-1m,claude-sonnet-4.6,claude-sonnet-4.6-1m,"
+  + "claude-opus-5,claude-opus-4.8,claude-opus-4.8-1m,claude-opus-4.7,claude-opus-4.7-1m,"
+  + "claude-opus-4.6,claude-opus-4.6-1m,gemini-3.1-pro,gemini-3.5-flash,"
+  + "gpt-6-astra,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna,gpt-5.5,gpt-5.4,gpt-5.3-codex,"
+  + "glm-5.3-ioa,glm-5.3-flash-ioa,glm-5.3-flashx,glm-5.2-ioa,glm-5.2-internal-ioa,glm-5v-turbo-ioa,"
+  + "minimax-m3-ioa,minimax-m2.7-ioa,kimi-k3-ioa,kimi-k2.8-preview,kimi-k2.7-ioa,kimi-k2.6-ioa,"
+  + "hy4-preview-ioa,hy3-ioa,echo,deepseek-v4.1-flash,deepseek-v4-pro-ioa").split(",");
+
 const ISEC_KEY = "hytree_inspector_secs";
 function iSecState() {
   try { return JSON.parse(localStorage.getItem(ISEC_KEY) || "{}"); } catch (e) { return {}; }
@@ -1740,7 +1749,12 @@ async function loadConfig() {
   $("cfg-wbcli").value = r.workbuddy_cli_command || "";
   $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
   $("cfg-cbargs").value = r.codebuddy_extra_args || "";
-  $("cfg-cbmodel").value = r.codebuddy_model || "";
+  const cbSel = $("cfg-cbmodel"), cur = r.codebuddy_model || "";
+  const models = (r.codebuddy_models || []).length ? r.codebuddy_models : CB_MODELS;
+  cbSel.innerHTML = `<option value="">CLI 默认（留空）</option>`
+    + (cur && !models.includes(cur) ? `<option value="${esc(cur)}">自定义：${esc(cur)}</option>` : "")
+    + models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+  cbSel.value = cur;
   $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
   $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
   $("cfg-extcmd").value = r.external_facts_command || "";
