@@ -363,10 +363,6 @@
           </div>
           <div class="sec-body"><div class="hint" id="exec-hint"></div><ul class="items" id="goals"></ul></div>
         </section>
-        <section data-sec="waiting">
-          <div class="sec-head" onclick="toggleSection('waiting')"><span class="caret" id="caret-waiting">▾</span>待验收 <span class="count" id="wait-count"></span></div>
-          <div class="sec-body"><ul class="items" id="waiting"></ul></div>
-        </section>
         <section data-sec="failed">
           <div class="sec-head" onclick="toggleSection('failed')"><span class="caret" id="caret-failed">▾</span>执行失败 <span class="count" id="fail-count"></span></div>
           <div class="sec-body"><ul class="items" id="failed"></ul></div>
@@ -1119,7 +1115,9 @@ function renderInspector() {
       <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
       <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
   h += `</div>`;
+  const waitN = (nd.goals || []).filter(g => g.status === "executed").length;
   h += `<div class="sec"><div class="feed"><b>目标（${(nd.goals || []).length}）</b>
+    ${waitN ? `<span class="w">待验收 ${waitN}</span>` : ""}
     <span class="spacer" style="flex:1"></span>
     <button class="primary" onclick="startInspectorEdit('add','')">＋ 新增目标</button></div>`;
   if (_inspectorEdit && _inspectorEdit.type === "add")
@@ -1156,6 +1154,14 @@ function renderInspector() {
         <div class="progress-body">请求已发出，等待监管/决策步释放决策锁；开始执行后这里会逐步显示工具轨迹。</div></div>` : ""}
       ${g.status === "running" ? `<div class="progress-sec"><div class="progress-label">执行中 · 实时轨迹（${liveSteps.length} 步）</div>
         <div class="progress-body mono">${esc(liveSteps.join("\n") || "等待模型第一次工具调用…")}</div></div>` : ""}
+      ${g.status === "executed" ? `<div class="progress-sec"><div class="progress-label">待验收</div>
+        <input type="text" id="lr-${esc(g.gid)}" style="width:100%;margin-top:5px;font-size:11px;padding:4px 6px"
+          placeholder="验收失败原因（可选，会作为后续执行的教训）" />
+        <div class="feed" style="margin-top:5px">
+          <button class="ok" onclick="verdict('${esc(g.gid)}','accept',this)">通过</button>
+          <button class="warn" onclick="verdict('${esc(g.gid)}','reject',this)">拒绝</button>
+          <button class="del" onclick="delGoal('${esc(g.gid)}',this)">删除</button>
+        </div></div>` : ""}
       ${["executed","failed","accepted"].includes(g.status) ? `
         <div class="progress-sec"><div class="progress-label">结论文件</div>
           <div class="feed" style="margin-top:5px">
@@ -1223,7 +1229,7 @@ function toggleSection(key) {
 }
 function applySectionState() {
   const state = _secState();
-  for (const key of ["config","feed","goals","waiting","failed","log","rules"]) {
+  for (const key of ["config","feed","goals","failed","log","rules"]) {
     const sec = document.querySelector(`.sidebar section[data-sec="${key}"]`);
     if (!sec) continue;
     if (state[key]) {
@@ -1249,18 +1255,12 @@ function toggleNodeRules(nid) {
 }
 
 function itemHtml(it, kind) {
-  const btns = kind === "waiting"
-    ? `<button class="ok" onclick="verdict('${esc(it.gid)}','accept',this)">通过</button>
-       <button class="warn" onclick="verdict('${esc(it.gid)}','reject',this)">拒绝</button>
-       <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`
-    : `<button class="ok" onclick="retryAndExec('${esc(it.gid)}','${esc(it.nid)}',this)">重试并执行</button>
+  const btns = `<button class="ok" onclick="retryAndExec('${esc(it.gid)}','${esc(it.nid)}',this)">重试并执行</button>
        <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`;
   return `<li><div class="item-top"><div class="txt">
       <div class="intent">${esc(it.intent)}</div>
       <div class="meta">${esc(it.gid)} · ${esc(it.nid)}${it.criteria ? " · 量化建议 " + it.criteria + " 条" : ""}</div>
-      <div class="preview">${esc(it.preview)}</div>
-      ${kind === "waiting" ? `<input type="text" id="lr-${esc(it.gid)}" style="margin-top:5px;font-size:11px;padding:4px 6px"
-        placeholder="验收失败原因（可选，会作为后续执行的教训）" />` : ""}</div>
+      <div class="preview">${esc(it.preview)}</div></div>
       <div class="actions">${btns}</div></div></li>`;
 }
 
@@ -1409,12 +1409,9 @@ async function refresh(force = false) {
       _nodeIds = flattenTree(o.tree || []).map(x => x.id);
       renderCanvas(o.tree || []);
     }
-    $("wait-count").textContent = r.waiting.length;
     $("fail-count").textContent = r.failed.length;
     const sidebarOpen = $("sidebar").classList.contains("open");
     if (sidebarOpen) {
-      $("waiting").innerHTML = r.waiting.length ? r.waiting.map(i => itemHtml(i,"waiting")).join("")
-        : `<div class="empty">没有待验收项（已验收 ${r.accepted} 项）</div>`;
       $("failed").innerHTML = r.failed.length ? r.failed.map(i => itemHtml(i,"failed")).join("")
         : '<div class="empty">无执行失败项</div>';
       const gl = gs.goals || [];
