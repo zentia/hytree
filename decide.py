@@ -27,6 +27,7 @@ from core import Tree
 from hunyuan import api_calls
 import store
 import executor
+import shadow
 
 
 SYSTEM_PROMPT = (
@@ -247,6 +248,10 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
         f"【最近历史动作】（不要重复）\n{hist}\n\n请依据【运转目标】决定下一步动作。"
     )
     prompt_len = len(SYSTEM_PROMPT) + len(user)
+    try:
+        pre = shadow.capture(tree, rid, tick, hist_rows, prompt_len)
+    except Exception as e:
+        pre = {"ok": False, "error": f"capture: {e}"}
     raw = tree.client.chat(SYSTEM_PROMPT, user, temperature=0.3)
     try:
         start, end = raw.index("{"), raw.rindex("}") + 1
@@ -254,10 +259,10 @@ def decide_step(tree: Tree, run_id: str | None = None, verbose: bool = True) -> 
     except (ValueError, json.JSONDecodeError):
         action = {"action": "idle"}
         msg = f"模型输出无法解析，按 idle 处理：{raw[:80]}"
-        return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
+        return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len, pre)
 
     msg = apply_action(tree, action)
-    return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len)
+    return _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len, pre)
 
 
 def merge_external_changes(tree: Tree, protected: set[str] | None = None):
@@ -304,9 +309,10 @@ def merge_external_changes(tree: Tree, protected: set[str] | None = None):
     return list(deletions), rule_nids, op_seqs
 
 
-def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
+def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0, pre=None):
     # exec 动作刚产出的状态不能被库里的旧快照回退（与 web.execute 同理）
     protected = getattr(tree, "_protected", None)
+    protected_snapshot = set(protected) if protected else set()
     handled, rule_nids, op_seqs = merge_external_changes(tree, protected=protected)
     store.save(tree)
     if protected is not None:
@@ -319,6 +325,14 @@ def _finish(tree, rid, tick, action, msg, t0, verbose, c0, prompt_len=0):
     calls = api_calls() - c0
     store.log_service(datetime.now().isoformat(), rid, tick,
                       action.get("action"), msg, elapsed, calls, prompt_len)
+    try:
+        shadow.commit(pre, {
+            "tree": tree, "rid": rid, "tick": tick, "action": action, "msg": msg,
+            "elapsed": elapsed, "calls": calls, "protected": protected_snapshot,
+            "next_state_hash": tree_state_hash(tree),
+        })
+    except Exception as e:
+        print(f"[shadow] 影子链路异常（不影响决策步）：{e}", flush=True)
     if verbose:
         print(f"[step {tick}] {action.get('action')} → {msg}", flush=True)
     return {"run_id": rid, "tick": tick, "action": action.get("action"),
