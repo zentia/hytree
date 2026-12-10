@@ -144,6 +144,21 @@ SEED_RULES = {
                 "内网 perfsight.woa.com/mcp 被网关拦，不要用。",
         "tools": ["perfsight_mcp"],
     },
+    "connect_aisee": {
+        "alias": "AISee 反馈单据通道",
+        "weight": 0.9,
+        "text": "允许通过只读网页通道引用 AISee 反馈单据作为依据；必须注明 fid、工单 id 与字段来源，"
+                "取不到单据数据时如实说明阻塞，不得编造用户描述、机型、版本或时间。",
+        "hint": "用 http_get 访问 AISee 单据页，示例："
+                "https://aisee.woa.com/admin/p-e91f6811-8459-37e9-9215-8dff4d521ea1/"
+                "b-3e688e20-1bd0-3c4a-aca2-2d13f88bfbbe/mnsh83vta6/operate/aiseeDetail"
+                "?fid=e021d731241b58edcdef5dbe46173f9c；fid 取 ?fid= 参数，"
+                "p-/b- 段为项目与单据标识。该页是 Vue SPA，GET 只返回页面壳、不含单据字段；"
+                "字段须由用户提供或人工写入 external_facts_file，不得据页面壳推断。"
+                "实测无可用 MCP：api.aisee.qq.com/mcp 404、aisee.woa.com/mcp 返回 SPA 壳、"
+                "api.aisee.woa.com/mcp 网关 502。",
+        "tools": ["http_get"],
+    },
     "skill_self_test": {
         "alias": "落地后自测",
         "weight": 0.9,
