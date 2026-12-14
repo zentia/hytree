@@ -80,6 +80,17 @@
          border:1px solid var(--accent);padding:8px 18px;border-radius:8px;font-size:12px;
          display:none;z-index:99;box-shadow:0 6px 24px #0008}
   #toast.err{border-color:var(--err);color:var(--err)}
+  /* 右键上下文菜单 */
+  .ctxmenu{position:fixed;z-index:200;min-width:210px;background:var(--panel3);
+           border:1px solid var(--line);border-radius:8px;padding:5px;
+           box-shadow:0 10px 30px #000a;font-size:12px}
+  .ctxmenu .ctx-title{color:var(--muted);font-size:11px;padding:5px 9px 6px;
+           border-bottom:1px solid var(--line);margin-bottom:4px;max-width:250px;
+           overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ctx-item{padding:6px 10px;border-radius:5px;cursor:pointer;display:flex;gap:8px;align-items:center}
+  .ctx-item:hover{background:var(--chip);color:var(--accent)}
+  .ctx-item.danger:hover{background:#3a2026;color:var(--err)}
+  .ctx-sep{height:1px;background:var(--line);margin:4px 2px}
   .session-row,.log-row{padding:8px 12px;border-bottom:1px solid var(--line);display:flex;
          align-items:center;gap:8px;font-size:12px}
   .session-row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -204,6 +215,7 @@
   </div>
 </main>
 <div id="toast"></div>
+<div id="ctxmenu" class="ctxmenu hidden"></div>
 
 <script>
 let STATE = { cat:'', issue:'', tab:'issues', chat:'', sending:false,
@@ -258,27 +270,44 @@ $('#tree').addEventListener('click', e => {
   if(row){ STATE.cat = row.dataset.cat; loadTree(); loadIssues(); }
 });
 $('#btn-all').onclick = () => { STATE.cat=''; loadTree(); loadIssues(); };
-$('#btn-root').onclick = async () => {
+
+/* 动作函数：顶部按钮与右键菜单共用，避免两套逻辑漂移 */
+async function actAddRoot(){
   const name = prompt('新根分类名称（例如：WorkBuddy 客户端 / 平台能力）'); if(!name) return;
-  await api('/api/category/save',{name}); loadTree(); toast('已新增根分类');
-};
-$('#btn-child').onclick = async () => {
-  if(!STATE.cat) return toast('请先在左侧选中一个分类', true);
-  const name = prompt(`在「${STATE.catPaths[STATE.cat]}」下新增子分类`); if(!name) return;
-  await api('/api/category/save',{name,parent_id:STATE.cat}); loadTree(); toast('已新增子分类');
-};
-$('#btn-edit-cat').onclick = async () => {
-  if(!STATE.cat) return toast('请先选中分类', true);
-  const c = STATE.cats.find(x=>x.id===STATE.cat);
+  try{ await api('/api/category/save',{name}); await loadTree(); toast('已新增根分类'); }
+  catch(e){ toast(e.message,true); }
+}
+async function actAddChild(cid){
+  cid = cid || STATE.cat;
+  if(!cid) return toast('请先选中一个分类', true);
+  const name = prompt(`在「${STATE.catPaths[cid]||cid}」下新增子分类`); if(!name) return;
+  try{ await api('/api/category/save',{name,parent_id:cid}); await loadTree(); toast('已新增子分类'); }
+  catch(e){ toast(e.message,true); }
+}
+async function actRenameCat(cid){
+  cid = cid || STATE.cat;
+  if(!cid) return toast('请先选中分类', true);
+  const c = STATE.cats.find(x=>x.id===cid); if(!c) return;
   const name = prompt('重命名分类', c.name); if(!name || name===c.name) return;
-  await api('/api/category/save',{id:c.id,name,parent_id:c.parent_id||'',note:c.note,sort_order:c.sort_order});
-  loadTree(); loadIssues(); toast('已重命名');
-};
-$('#btn-del-cat').onclick = async () => {
-  if(!STATE.cat) return toast('请先选中分类', true);
-  if(!confirm(`删除「${STATE.catPaths[STATE.cat]}」？子分类会上提一层，其下问题退回未分类（不删数据）。`)) return;
-  await api('/api/category/delete',{id:STATE.cat}); STATE.cat=''; loadTree(); loadIssues(); toast('分类已删除');
-};
+  try{
+    await api('/api/category/save',{id:c.id,name,parent_id:c.parent_id||'',note:c.note,sort_order:c.sort_order});
+    await loadTree(); loadIssues(); toast('已重命名');
+  }catch(e){ toast(e.message,true); }
+}
+async function actDelCat(cid){
+  cid = cid || STATE.cat;
+  if(!cid) return toast('请先选中分类', true);
+  if(!confirm(`删除「${STATE.catPaths[cid]||cid}」？子分类会上提一层，其下问题退回未分类（不删数据）。`)) return;
+  try{
+    await api('/api/category/delete',{id:cid});
+    if(STATE.cat===cid) STATE.cat='';
+    await loadTree(); loadIssues(); toast('分类已删除');
+  }catch(e){ toast(e.message,true); }
+}
+$('#btn-root').onclick = () => actAddRoot();
+$('#btn-child').onclick = () => actAddChild();
+$('#btn-edit-cat').onclick = () => actRenameCat();
+$('#btn-del-cat').onclick = () => actDelCat();
 
 /* ---------------- 列表 ---------------- */
 async function loadIssues(){
@@ -351,21 +380,8 @@ async function loadDetail(){
       origin_url:$('#d-url').value.trim(),external_id:$('#d-ext').value.trim()};
     await api('/api/issue/save',body); await refreshAll(); toast('已保存');
   };
-  $('#d-del').onclick = async () => {
-    if(!confirm('删除这条问题？（只删导航台台账，不影响 WorkBuddy 会话）')) return;
-    await api('/api/issue/delete',{id:i.id}); STATE.issue=''; await refreshAll(); toast('已删除');
-  };
-  $('#d-ask').onclick = async () => {
-    try{
-      const c = await api('/api/chat/new',{issue_id:i.id});
-      STATE.chat=c.id;
-      document.querySelector('.tabs button[data-tab="chat"]').click();
-      await loadChats(); await loadChatHistory();
-      $('#chat-input').value = `请帮我分析并给出处理方案：${i.title}`;
-      $('#chat-input').focus();
-      toast('已按该问题创建网页对话，首轮会自动带上问题背景');
-    }catch(e){ toast(e.message,true); }
-  };
+  $('#d-del').onclick = () => actDelIssue(i.id);
+  $('#d-ask').onclick = () => actAsk(i.id, i.title);
   $('#detail').querySelectorAll('[data-jump]').forEach(b => b.onclick = async () => {
     try{ const r = await api('/api/jump',{issue_id:i.id,mode:b.dataset.jump});
       $('#d-link').textContent = r.url;
@@ -379,11 +395,44 @@ async function loadDetail(){
     }catch(e){ toast(e.message,true); }
   };
 }
-$('#btn-new').onclick = async () => {
+async function actNewIssue(cid){
+  const cat = cid === undefined ? (STATE.cat||'') : (cid||'');
   const title = prompt('新问题标题'); if(!title) return;
-  const r = await api('/api/issue/save',{title,source:'manual',status:'open',category_id:STATE.cat||''});
-  STATE.issue = r.id; await refreshAll(); toast('已新建，可补全描述与分类');
-};
+  try{
+    const r = await api('/api/issue/save',{title,source:'manual',status:'open',category_id:cat});
+    STATE.issue = r.id; await refreshAll(); toast('已新建，可补全描述与分类');
+  }catch(e){ toast(e.message,true); }
+}
+async function actRenameIssue(iid){
+  const cur = STATE.issues.find(x=>x.id===iid);
+  const title = prompt('重命名问题（只改标题，其余字段保留）', cur ? cur.title : '');
+  if(!title || (cur && title===cur.title)) return;
+  try{
+    const i = await api('/api/issue?id='+encodeURIComponent(iid));
+    await api('/api/issue/save',{...i,title});
+    await refreshAll(); toast('已重命名问题');
+  }catch(e){ toast(e.message,true); }
+}
+async function actDelIssue(iid){
+  if(!confirm('删除这条问题？（只删导航台台账，不影响 WorkBuddy 会话）')) return;
+  try{
+    await api('/api/issue/delete',{id:iid});
+    if(STATE.issue===iid) STATE.issue='';
+    await refreshAll(); toast('已删除');
+  }catch(e){ toast(e.message,true); }
+}
+async function actAsk(iid, title){
+  try{
+    const c = await api('/api/chat/new',{issue_id:iid});
+    STATE.chat=c.id;
+    document.querySelector('.tabs button[data-tab="chat"]').click();
+    await loadChats(); await loadChatHistory();
+    $('#chat-input').value = `请帮我分析并给出处理方案：${title||''}`;
+    $('#chat-input').focus();
+    toast('已按该问题创建网页对话，首轮会自动带上问题背景');
+  }catch(e){ toast(e.message,true); }
+}
+$('#btn-new').onclick = () => actNewIssue();
 
 /* ---------------- 会话 / 日志 ---------------- */
 async function loadSessions(){
@@ -492,6 +541,62 @@ async function sendChat(){
 }
 $('#btn-send').onclick = sendChat;
 $('#chat-input').onkeydown = e => { if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendChat(); } };
+
+/* ---------------- 右键上下文菜单 ---------------- */
+function hideMenu(){ $('#ctxmenu').classList.add('hidden'); }
+function showCtx(e, title, items){
+  e.preventDefault(); e.stopPropagation();
+  const m=$('#ctxmenu');
+  m.innerHTML = `<div class="ctx-title">${esc(title)}</div>` + items.map((it,idx)=>
+    it.sep ? '<div class="ctx-sep"></div>'
+           : `<div class="ctx-item ${it.danger?'danger':''}" data-mi="${idx}">${esc(it.label)}</div>`).join('');
+  m.classList.remove('hidden');
+  const w=m.offsetWidth, h=m.offsetHeight;
+  m.style.left = Math.max(4, Math.min(e.clientX, window.innerWidth-w-8))+'px';
+  m.style.top  = Math.max(4, Math.min(e.clientY, window.innerHeight-h-8))+'px';
+  m.onclick = ev => {
+    const el=ev.target.closest('[data-mi]'); if(!el) return;
+    const fn=(items[Number(el.dataset.mi)]||{}).fn;
+    hideMenu(); if(fn) fn();
+  };
+}
+document.addEventListener('click', hideMenu);
+document.addEventListener('contextmenu', e => { if(!e.target.closest('#ctxmenu')) hideMenu(); }, true);
+document.addEventListener('keydown', e => { if(e.key==='Escape') hideMenu(); });
+window.addEventListener('blur', hideMenu);
+$('#ctxmenu').addEventListener('contextmenu', e => e.preventDefault());
+
+$('#tree').addEventListener('contextmenu', e => {
+  const row=e.target.closest('[data-cat]');
+  if(row){
+    const cid=row.dataset.cat;
+    STATE.cat=cid; loadTree(); loadIssues();
+    showCtx(e, STATE.catPaths[cid]||'分类', [
+      {label:'+ 在此新增子分类', fn:()=>actAddChild(cid)},
+      {label:'+ 在此分类下新建问题', fn:()=>actNewIssue(cid)},
+      {sep:true},
+      {label:'重命名分类', fn:()=>actRenameCat(cid)},
+      {label:'删除分类（子分类上提、问题不删）', fn:()=>actDelCat(cid), danger:true},
+    ]);
+  }else{
+    showCtx(e, '分类树', [{label:'+ 新增根分类', fn:()=>actAddRoot()}]);
+  }
+});
+$('#list').addEventListener('contextmenu', e => {
+  const it=e.target.closest('[data-issue]');
+  if(it){
+    const iid=it.dataset.issue, cur=STATE.issues.find(x=>x.id===iid);
+    STATE.issue=iid; loadIssues(); loadDetail();
+    showCtx(e, cur?cur.title:'问题', [
+      {label:'重命名问题', fn:()=>actRenameIssue(iid)},
+      {label:'在网页里问这个', fn:()=>actAsk(iid, cur?cur.title:'')},
+      {sep:true},
+      {label:'删除问题', fn:()=>actDelIssue(iid), danger:true},
+    ]);
+  }else{
+    showCtx(e, '问题列表', [{label:'+ 新建问题', fn:()=>actNewIssue(STATE.cat||'')}]);
+  }
+});
 
 /* ---------------- 顶部 / 视图 ---------------- */
 async function loadOverview(){
