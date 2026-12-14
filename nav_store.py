@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
@@ -278,6 +279,52 @@ def delete_category(cid: str) -> dict:
     return {"deleted": cid, "children_promoted": True}
 
 
+MERGED_SPACES_KEY = "merged_space_ids"
+
+
+def merge_category(src_id: str, dst_id: str) -> dict:
+    """把源分类合并进目标分类：子分类与问题改挂目标，源节点删除，数据不丢。
+
+    约束：目标不能是源的子孙（否则成环）；WorkBuddy 分组根的 space 映射会记录到
+    meta.merged_space_ids，避免下次同步时被 ensure_space_roots 重新建成根。
+    """
+    src, dst = category(src_id), category(dst_id)
+    if not src or not dst:
+        raise ValueError("源分类或目标分类不存在")
+    if src_id == dst_id:
+        raise ValueError("不能合并到自身")
+    if _is_descendant(dst_id, src_id):
+        raise ValueError("目标分类不能是源分类的子节点（会形成环）")
+    ts = now_ms()
+    with _LOCK:
+        c = conn()
+        children = c.execute("SELECT COUNT(*) n FROM categories WHERE parent_id=?", (src_id,)).fetchone()["n"]
+        issues_n = c.execute("SELECT COUNT(*) n FROM issues WHERE category_id=?", (src_id,)).fetchone()["n"]
+        c.execute("UPDATE categories SET parent_id=?, updated_at=? WHERE parent_id=?",
+                  (dst_id, ts, src_id))
+        c.execute("UPDATE issues SET category_id=?, updated_at=? WHERE category_id=?",
+                  (dst_id, ts, src_id))
+        merged_space = ""
+        if src["wb_space_id"]:
+            try:
+                arr = json.loads(get_meta(MERGED_SPACES_KEY, "[]"))
+            except ValueError:
+                arr = []
+            if src["wb_space_id"] not in arr:
+                arr.append(src["wb_space_id"])
+            c.execute("INSERT INTO meta(key,value) VALUES(?,?) "
+                      "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (MERGED_SPACES_KEY, json.dumps(arr)))
+            merged_space = src["wb_space_id"]
+            if not dst["wb_space_id"]:
+                c.execute("UPDATE categories SET wb_space_id=?, updated_at=? WHERE id=?",
+                          (merged_space, ts, dst_id))
+        c.execute("DELETE FROM categories WHERE id=?", (src_id,))
+        c.commit()
+    return {"src": src_id, "dst": dst_id, "children_moved": children,
+            "issues_moved": issues_n, "deleted_src": True, "space_kept": merged_space}
+
+
 def category_path(cid: str, cats: dict[str, dict] | None = None) -> str:
     if not cid:
         return "未分类"
@@ -467,11 +514,15 @@ def ensure_space_roots() -> int:
             "SELECT * FROM spaces WHERE deleted_at IS NULL OR deleted_at = -1 ORDER BY sort_order, name")]
         existing = {r["wb_space_id"]: r["id"] for r in conn().execute(
             "SELECT id, wb_space_id FROM categories WHERE wb_space_id <> ''")}
+        try:
+            merged = set(json.loads(get_meta(MERGED_SPACES_KEY, "[]")))
+        except ValueError:
+            merged = set()
     ts, made = now_ms(), 0
     with _LOCK:
         c = conn()
         for i, s in enumerate(spaces):
-            if s["id"] in existing:
+            if s["id"] in existing or s["id"] in merged:
                 continue
             cid = new_id("cat")
             c.execute(

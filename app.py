@@ -189,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(store.save_category(p))
             elif u.path == "/api/category/delete":
                 self._json(store.delete_category(p.get("id", "")))
+            elif u.path == "/api/category/merge":
+                self._json(store.merge_category(p.get("src", ""), p.get("dst", "")))
             elif u.path == "/api/session/promote":
                 self._json(wb_import.promote(p.get("session_id", "")))
             elif u.path == "/api/chat/new":

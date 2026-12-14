@@ -116,12 +116,23 @@ CLI 需已登录（本机已登录；必要时终端执行 `codebuddy` → `/log
 
 | 右键位置 | 菜单项 |
 |---|---|
-| 分类节点 | + 在此新增子分类 / + 在此分类下新建问题 / 重命名分类 / 删除分类（子分类上提、问题不删） |
+| 分类节点 | + 在此新增子分类 / + 在此分类下新建问题 / 重命名分类 / **合并到另一分类…** / 删除分类（子分类上提、问题不删） |
 | 分类树空白处 | + 新增根分类 |
 | 问题条目 | 重命名问题 / 设置状态 / 移到分类 / ↗ 自动跳转到 WorkBuddy / 删除问题（右键同时会打开该问题的对话） |
 | 问题列表空白处 | + 新建问题 |
 
 右键会先选中该节点，菜单项与上下方按钮共用同一组动作函数；Esc、点击别处或窗口失焦关闭菜单。
+
+### 组与组之间如何合并
+
+**右键源分类 → 「合并到另一分类…」→ 在弹窗里选目标分类 → 确认合并。**
+
+- 源节点的直接子分类改挂到目标节点下，源节点下直接挂载的问题改挂到目标；**问题不丢失、不退回未分类**。
+- 挂在源节点子树里的问题随子树整体移动，分类路径自动更新。
+- 目标不能是源的子孙（会成环），弹窗里已过滤掉这些选项；合并后源节点删除。
+- 若源是 WorkBuddy 左侧分组根，其 `wb_space_id` 会转给目标（目标没有映射时）并记入 `meta.merged_space_ids`，
+  下次「同步 WorkBuddy」不会把源组重新建出来；WorkBuddy 客户端自己的分组不受影响（导航台只读同步）。
+- 与「删除分类」的区别：删除是子分类上提一层、问题退回未分类；合并是全部改挂到指定目标。
 
 ## API
 
@@ -130,7 +141,7 @@ CLI 需已登录（本机已登录；必要时终端执行 `codebuddy` → `/log
 | GET | `/api/overview` `/api/tree` `/api/categories` | 统计 / 树 / 扁平分类 |
 | GET | `/api/issues?category=&status=&source=&q=` `/api/issue?id=` | 筛选与详情 |
 | POST | `/api/issue/save` `/api/issue/delete` | 问题增改删 |
-| POST | `/api/category/save` `/api/category/delete` | 分类增改删 |
+| POST | `/api/category/save` `/api/category/delete` `/api/category/merge` | 分类增改删、合并（`{src,dst}`） |
 | POST | `/api/sync` `/api/classify` `/api/session/promote` | 同步、自动归类、会话提升 |
 | GET | `/api/sessions?q=&unlinked=1` `/api/spaces` `/api/jumps` | 会话索引、分组、跳转日志 |
 | GET | `/api/chat/config` `/api/chats` `/api/chat/history?chat_id=` | CLI 可用性、对话列表、消息历史 |

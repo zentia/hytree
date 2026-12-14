@@ -121,6 +121,17 @@
   .typing{color:var(--muted);font-size:11px;padding:0 16px 6px}
   .composer{display:flex;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);align-items:flex-end}
   .composer textarea{flex:1;min-height:56px;max-height:180px;resize:vertical;line-height:1.6}
+  /* 合并分类弹窗 */
+  .modal{position:fixed;inset:0;background:#000a;z-index:300;display:flex;
+         align-items:center;justify-content:center}
+  .modal-box{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+         padding:18px;width:470px;max-width:92vw;max-height:82vh;overflow:auto;
+         box-shadow:0 16px 50px #000b}
+  .modal-box h3{margin:0 0 10px;font-size:15px}
+  .modal-box label{display:block;font-size:12px;color:var(--muted);margin:10px 0 5px}
+  .modal-box select{width:100%;min-height:200px;padding:5px}
+  .modal-box .hint{font-size:11px;color:var(--muted);margin:10px 0;line-height:1.7}
+  .modal-box .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
   .hidden{display:none!important}
 </style>
 </head>
@@ -224,6 +235,18 @@
 </main>
 <div id="toast"></div>
 <div id="ctxmenu" class="ctxmenu hidden"></div>
+<div id="merge-modal" class="modal hidden">
+  <div class="modal-box">
+    <h3>合并分类</h3>
+    <div id="merge-src" class="muted" style="font-size:12px"></div>
+    <label>目标分类（源组的子分类与问题会改挂到这里）</label>
+    <select id="merge-dst" size="10"></select>
+    <div class="hint">合并后源节点被删除，子分类变成目标的子节点，问题不丢失；
+      若源是 WorkBuddy 分组根，其分组映射会记入合并名单，下次同步不会把源组重新建出来。</div>
+    <div class="foot"><button id="merge-cancel">取消</button>
+      <button id="merge-ok" class="primary">确认合并</button></div>
+  </div>
+</div>
 
 <script>
 let STATE = { cat:'', issue:'', tab:'issues', chat:'', chatIssue:'', sending:false,
@@ -605,6 +628,41 @@ async function sendChat(){
 $('#btn-send').onclick = sendChat;
 $('#chat-input').onkeydown = e => { if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendChat(); } };
 
+/* ---------------- 组与组之间的合并 ---------------- */
+function isDescendant(id, anc){
+  const map=Object.fromEntries(STATE.cats.map(c=>[c.id,c]));
+  let cur=id, seen=new Set();
+  while(cur && !seen.has(cur)){
+    if(cur===anc) return true;
+    seen.add(cur); cur=(map[cur]||{}).parent_id||'';
+  }
+  return false;
+}
+let MERGE_SRC='';
+function openMerge(src){
+  MERGE_SRC=src;
+  const opts=STATE.cats.filter(c=>c.id!==src && !isDescendant(c.id,src))
+    .map(c=>`<option value="${c.id}">${esc(STATE.catPaths[c.id]||c.name)}</option>`);
+  $('#merge-dst').innerHTML=opts.length?opts.join(''):'<option value="">（没有可选目标）</option>';
+  $('#merge-src').textContent='源分类：'+(STATE.catPaths[src]||src);
+  $('#merge-modal').classList.remove('hidden');
+}
+$('#merge-cancel').onclick=()=>$('#merge-modal').classList.add('hidden');
+$('#merge-modal').onclick=e=>{ if(e.target.id==='merge-modal') $('#merge-modal').classList.add('hidden'); };
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') $('#merge-modal').classList.add('hidden'); });
+$('#merge-ok').onclick=async()=>{
+  const dst=$('#merge-dst').value; if(!dst)return;
+  const s=STATE.catPaths[MERGE_SRC]||MERGE_SRC, d=STATE.catPaths[dst]||dst;
+  if(!confirm(`确认把「${s}」合并到「${d}」？\n源节点将删除，其下子分类与问题改挂到目标。`))return;
+  try{
+    const r=await api('/api/category/merge',{src:MERGE_SRC,dst});
+    $('#merge-modal').classList.add('hidden');
+    if(STATE.cat===MERGE_SRC) STATE.cat=dst;
+    await loadTree(); loadIssues();
+    toast(`已合并：${r.children_moved} 个子分类、${r.issues_moved} 条问题改挂到目标`);
+  }catch(e){ toast(e.message,true); }
+};
+
 /* ---------------- 右键上下文菜单 ---------------- */
 function hideMenu(){ $('#ctxmenu').classList.add('hidden'); }
 function showCtx(e, title, items){
@@ -639,6 +697,8 @@ $('#tree').addEventListener('contextmenu', e => {
       {label:'+ 在此分类下新建问题', fn:()=>actNewIssue(cid)},
       {sep:true},
       {label:'重命名分类', fn:()=>actRenameCat(cid)},
+      {label:'合并到另一分类…', fn:()=>openMerge(cid)},
+      {sep:true},
       {label:'删除分类（子分类上提、问题不删）', fn:()=>actDelCat(cid), danger:true},
     ]);
   }else{
