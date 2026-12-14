@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 import nav_store as store
+import wb_history
 
 ROOT = Path(__file__).resolve().parent
 CHAT_CWD = Path(os.environ.get("HT_CHAT_CWD", str(ROOT)))
@@ -85,6 +86,13 @@ def ensure_schema() -> None:
             CREATE INDEX IF NOT EXISTS idx_msg_chat ON chat_messages(chat_id, id);
             """
         )
+        cols = [r[1] for r in store.conn().execute("PRAGMA table_info(chat_messages)")]
+        if "origin" not in cols:
+            store.conn().execute(
+                "ALTER TABLE chat_messages ADD COLUMN origin TEXT NOT NULL DEFAULT 'web'")
+            # 历史消息按原会话时间排序，网页消息按落库顺序；额外索引便于区分来源
+            store.conn().execute(
+                "CREATE INDEX IF NOT EXISTS idx_msg_origin ON chat_messages(chat_id, origin)")
         store.conn().commit()
 
 
@@ -129,6 +137,11 @@ def context_for(issue_id: str) -> str:
     if iss.get("session_id"):
         lines.append("WorkBuddy 桌面端关联会话 ID：" + iss["session_id"])
     lines.append("回答要结论优先、给出可执行下一步；如需写入文件，请先说明再等用户确认。")
+    if iss.get("session_id"):
+        hist = wb_history.format_prompt(iss["session_id"])
+        if hist:
+            lines.append("")
+            lines.append(hist)
     return "\n".join(lines)
 
 
@@ -199,7 +212,8 @@ def send_stream(cid: str, text: str):
     if not text:
         yield {"type": "error", "text": "消息不能为空"}
         return
-    first = len(messages(cid)) == 0
+    # 只有「网页发出的消息」决定 CLI 会话是否已存在；导入的原会话历史不算一轮
+    first = not any(m.get("origin", "web") == "web" for m in messages(cid))
     _add_message(cid, "user", text)
     try:
         cmd = _command(c, first)
@@ -221,18 +235,19 @@ def send_stream(cid: str, text: str):
     q: queue.Queue = queue.Queue()
     err_lines: list[str] = []
 
-    def drain(stream, sink: queue.Queue, errors: list[str] | None = None):
+    def drain_stdout():
         try:
-            for line in iter(stream.readline, ""):
-                if errors is not None:
-                    errors.append(line)
-                else:
-                    sink.put(line)
+            for line in iter(p.stdout.readline, ""):
+                q.put(line)
         finally:
-            sink.put(None)
+            q.put(None)  # 只有 stdout 结束才通知主循环，stderr 不得提前放哨兵
 
-    threading.Thread(target=drain, args=(p.stdout, q), daemon=True).start()
-    threading.Thread(target=drain, args=(p.stderr, q, err_lines), daemon=True).start()
+    def drain_stderr():
+        for line in iter(p.stderr.readline, ""):
+            err_lines.append(line)
+
+    threading.Thread(target=drain_stdout, daemon=True).start()
+    threading.Thread(target=drain_stderr, daemon=True).start()
     try:
         payload = text
         if first:
@@ -259,8 +274,6 @@ def send_stream(cid: str, text: str):
             if time.time() - t0 > TIMEOUT:
                 p.kill()
                 yield {"type": "error", "text": f"CLI 超时（{int(TIMEOUT)}s）"}
-                break
-            if p.poll() is not None and q.empty():
                 break
             continue
         try:

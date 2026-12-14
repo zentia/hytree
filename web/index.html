@@ -107,6 +107,8 @@
   .msg.assistant{align-self:flex-start}
   .msg .who{font-size:10px;color:var(--muted);margin-bottom:4px}
   .msg.stream{border-color:var(--ok)}
+  .msg.imported{opacity:.85;border-style:dashed}
+  .msg.imported .who{color:var(--purple)}
   .typing{color:var(--muted);font-size:11px;padding:0 16px 6px}
   .composer{display:flex;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);align-items:flex-end}
   .composer textarea{flex:1;min-height:56px;max-height:180px;resize:vertical;line-height:1.6}
@@ -429,7 +431,8 @@ async function actAsk(iid, title){
     await loadChats(); await loadChatHistory();
     $('#chat-input').value = `请帮我分析并给出处理方案：${title||''}`;
     $('#chat-input').focus();
-    toast('已按该问题创建网页对话，首轮会自动带上问题背景');
+    toast(c.imported ? `已带入原会话 ${c.imported} 条历史消息，首轮也会注入 CLI`
+                     : '已创建网页对话；该问题没有可读取的原会话历史');
   }catch(e){ toast(e.message,true); }
 }
 $('#btn-new').onclick = () => actNewIssue();
@@ -466,9 +469,12 @@ async function loadJumps(){
 }
 
 /* ---------------- 网页对话 ---------------- */
-function bubble(role, text, cls){
-  const d=document.createElement('div'); d.className='msg '+role+(cls?' '+cls:'');
-  const w=document.createElement('div'); w.className='who'; w.textContent=role==='user'?'我':'WorkBuddy / CLI';
+function bubble(role, text, cls, origin){
+  const imported = origin==='wb_session';
+  const d=document.createElement('div'); d.className='msg '+role+(cls?' '+cls:'')+(imported?' imported':'');
+  const w=document.createElement('div'); w.className='who';
+  w.textContent = imported ? (role==='user'?'原会话 · 我':'原会话 · WorkBuddy')
+                           : (role==='user'?'我':'WorkBuddy / CLI');
   const b=document.createElement('div'); b.className='body'; b.textContent=text||'';
   d.appendChild(w); d.appendChild(b);
   $('#msgs').appendChild(d);
@@ -493,7 +499,8 @@ async function loadChatHistory(){
   if(!STATE.chat){ $('#msgs').innerHTML='<div class="empty">选一条对话，或从问题详情点「在网页里问这个」</div>'; return; }
   const j=await api('/api/chat/history?chat_id='+encodeURIComponent(STATE.chat));
   $('#msgs').innerHTML='';
-  j.messages.length ? j.messages.forEach(m=>bubble(m.role,m.text)) : $('#msgs').innerHTML='<div class="empty">开始提问吧</div>';
+  j.messages.length ? j.messages.forEach(m=>bubble(m.role,m.text,'',m.origin||'web'))
+                    : $('#msgs').innerHTML='<div class="empty">开始提问吧</div>';
 }
 $('#btn-new-chat').onclick = async () => {
   const c=await api('/api/chat/new',{}); STATE.chat=c.id; await loadChats(); await loadChatHistory(); $('#chat-input').focus();

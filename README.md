@@ -75,6 +75,10 @@ WorkBuddy 左侧分组（spaces，根，标记「WB 分组」）
 
 - 会话连续：首轮 `--session-id <id>` 建会话，后续 `--resume <id>` 续接（实测第二轮能复述第一轮内容）。
 - 从问题详情点「在网页里问这个」会创建对话并预填提问，**首轮自动带上该问题的标题、分类路径、状态、背景、原单据、关联会话 ID**。
+- **原会话历史消息一并带入**：从 `~/.workbuddy/projects/<工作区>/<sessionId>.jsonl` 只读解析 `user`/`assistant` 消息
+  （`content` 是 Python 字面量字符串，需 AST 取值；用户输入要剥掉 `<system-reminder>` 宿主上下文、取 `<user_query>` 内容），
+  最多 40 条 / 单条 3000 字。这些消息以 `origin='wb_session'` 写入 `chat_messages`，网页里用**紫色虚线气泡**标注「原会话」；
+  同时拼成历史段落注入首轮 stdin，CLI 模型能真正读到。`/api/chat/new` 返回 `imported` 条数，导入幂等。
 - 消息与对话列表存在 `chats` / `chat_messages` 表，刷新页面不丢。
 - 默认只读工具集 `Read,Glob,Grep,WebFetch,WebSearch,LSP,ToolSearch,DeferExecuteTool,ViewImage`，不给 Bash/Edit/Write；
   cwd 固定 `I:/OSGame/hytree`，只监听 127.0.0.1，超时 300s。
@@ -123,7 +127,7 @@ CLI 需已登录（本机已登录；必要时终端执行 `codebuddy` → `/log
 | POST | `/api/sync` `/api/classify` `/api/session/promote` | 同步、自动归类、会话提升 |
 | GET | `/api/sessions?q=&unlinked=1` `/api/spaces` `/api/jumps` | 会话索引、分组、跳转日志 |
 | GET | `/api/chat/config` `/api/chats` `/api/chat/history?chat_id=` | CLI 可用性、对话列表、消息历史 |
-| POST | `/api/chat/new` `/api/chat/delete` | 新建/删除网页对话 |
+| POST | `/api/chat/new` `/api/chat/delete` | 新建（有关联会话时自动导入原会话历史，返回 `imported`）/删除网页对话 |
 | POST | `/api/chat/send` `{chat_id,text}` | **SSE 流式对话**（`text/event-stream`，逐事件 `data: {...}`） |
 | GET | `/api/link/preview?issue_id=&mode=auto\|chat\|task\|origin` | 只生成链接，不唤起客户端 |
 | POST | `/api/jump` `{issue_id, mode}` 或 `{session_id, mode:"chat"}` | 唤起 WorkBuddy 并记日志 |
@@ -137,6 +141,7 @@ CLI 需已登录（本机已登录；必要时终端执行 `codebuddy` → `/log
 | `wb_import.py` | WorkBuddy 主库**只读**同步、会话提升 |
 | `wb_links.py` | `workbuddy://` 深链构造与唤起 |
 | `wb_chat.py` | 网页内对话：CLI 无头桥接、SSE 事件生成、对话/消息落库 |
+| `wb_history.py` | WorkBuddy 原会话 jsonl 解析、清洗、导入网页对话与首轮上下文 |
 | `web/index.html` | 单文件控制台（原生 JS） |
 | `nav.db` | 本地数据（gitignore；DELETE journal，不启用 WAL，避免 -wal/-shm 反复生成删除） |
 | `legacy/` | 旧模型树全部代码、旧 `hytree.db`、旧 README（`legacy/README_model_tree.md`） |
@@ -158,3 +163,4 @@ python -u app.py serve --port 8787       # 浏览器打开 http://127.0.0.1:8787
 切到「网页对话」→ 新建对话并发送一句 → 应逐字流式出现回复、消息历史可刷新重现；
 从问题详情点「在网页里问这个」→ 应自动切到对话页并带问题背景。
 在分类节点/问题条目上右键 → 应弹出自定义菜单而非浏览器菜单，「新增/重命名/删除」各项可用。
+从一条有关联会话的问题点「在网页里问这个」→ 对话页应出现「原会话」紫色虚线气泡，且首轮回复能引用原会话里发生过的事。

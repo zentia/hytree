@@ -22,6 +22,7 @@ from pathlib import Path
 
 import nav_store as store
 import wb_chat
+import wb_history
 import wb_import
 import wb_links
 
@@ -191,7 +192,13 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/session/promote":
                 self._json(wb_import.promote(p.get("session_id", "")))
             elif u.path == "/api/chat/new":
-                self._json(wb_chat.new_chat(p.get("issue_id", ""), p.get("title", ""), p.get("model", "")))
+                c = wb_chat.new_chat(p.get("issue_id", ""), p.get("title", ""), p.get("model", ""))
+                imported = {"imported": 0}
+                if p.get("with_history", True) and c["issue_id"]:
+                    iss = store.issue(c["issue_id"])
+                    if iss and iss.get("session_id"):
+                        imported = wb_history.import_into_chat(c["id"], iss["session_id"])
+                self._json({**c, **imported})
             elif u.path == "/api/chat/delete":
                 self._json(wb_chat.delete_chat(p.get("id", "")))
             elif u.path == "/api/jump":
