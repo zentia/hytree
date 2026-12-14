@@ -1,0 +1,2022 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>决策树</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171c25; --panel2: #1d2430; --line: #2a3342;
+    --fg: #e6ebf2; --muted: #8c99ab; --accent: #6ea8fe; --ok: #4ade80;
+    --warn: #fbbf24; --err: #f87171; --chip: #25304a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 24px;
+    border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+  h1 { font-size: 17px; margin: 0; letter-spacing: .5px; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 10px;
+    background: var(--chip); color: var(--muted); }
+  .badge.live { color: var(--ok); } .badge.halt { color: var(--err); }
+  header .spacer { flex: 1; }
+  button { font: inherit; cursor: pointer; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--fg);
+    padding: 6px 12px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  button.ok { color: var(--ok); } button.warn { color: var(--warn); }
+  button.del { color: var(--err); }
+  main { padding: 0; max-width: none; margin: 0; display: flex; flex-direction: column;
+         flex: 1; min-height: 0; }
+  .statusbar { display: flex; align-items: center; gap: 4px; }
+  .statusbar .stat { display: inline-flex; align-items: baseline; gap: 5px;
+                     padding: 2px 10px; border-radius: 12px; background: var(--chip);
+                     font-size: 12px; color: var(--muted); }
+  .statusbar .stat .k { font-size: 11px; }
+  .statusbar .stat b { font-weight: 600; color: var(--fg); }
+  .statusbar .stat b.warn { color: var(--warn); }
+  .layout { flex: 1; display: flex; min-height: 0; }
+  .stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .sidebar { width: 0; overflow: hidden; background: var(--panel); border-left: 1px solid var(--line);
+             transition: width .2s ease; display: flex; flex-direction: column; }
+  .sidebar.open { width: 380px; }
+  .sidebar .rail { flex: none; }
+  .sidebar .body { flex: 1; overflow-y: auto; padding: 14px 16px; min-width: 380px; }
+  .sidebar-handle { display: flex; align-items: center; justify-content: center;
+                    gap: 6px; padding: 10px; cursor: pointer; color: var(--muted);
+                    writing-mode: vertical-rl; letter-spacing: 2px; font-size: 12px;
+                    border-left: 1px solid var(--line); background: var(--panel2);
+                    user-select: none; flex: none; }
+  .sidebar-handle:hover { color: var(--accent); }
+  .sidebar-handle .arrow { writing-mode: horizontal-tb; }
+  .sidebar section .sec-head { display: flex; align-items: center; gap: 8px; cursor: pointer;
+                              font-size: 14px; margin: 0 0 12px; color: var(--muted);
+                              font-weight: 600; letter-spacing: .4px; user-select: none; }
+  .sidebar section .sec-head:hover { color: var(--fg); }
+  .sidebar section .sec-head .caret { transition: transform .15s ease; color: var(--muted);
+                                     font-size: 11px; }
+  .sidebar section.collapsed .sec-head { margin-bottom: 0; }
+  .sidebar section.collapsed .sec-body { display: none; }
+  .sidebar section .sec-head .spacer { flex: 1; }
+  .sidebar section, .sidebar .sec-body { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+  .sidebar .feed { flex-wrap: wrap; }
+  .sidebar .feed > * { min-width: 0; max-width: 100%; }
+  .sidebar input[type=text], .sidebar select { flex: 1 1 140px; }
+  .sidebar button { white-space: nowrap; }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px 14px; }
+  .card .k { font-size: 12px; color: var(--muted); }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  section > h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted);
+    font-weight: 600; letter-spacing: .4px; display: flex; align-items: center; gap: 8px; }
+  section > h2 .spacer { flex: 1; }
+  section > h2 button { font-size: 12px; padding: 3px 10px; }
+  .count { background: var(--chip); border-radius: 8px; padding: 0 7px; font-size: 12px; color: var(--fg); }
+  #tree-section > h2 { flex-wrap: wrap; }
+  .node-search { position: relative; flex: 0 1 300px; min-width: 140px; display: flex; align-items: center; gap: 6px; }
+  .node-search input[type=text] { flex: 1; min-width: 0; width: 100%; padding: 4px 8px;
+    font-size: 12px; font-weight: 400; letter-spacing: normal; color: var(--fg); }
+  .node-search .search-count { font-size: 11px; color: var(--muted); white-space: nowrap; font-weight: 400; letter-spacing: normal; }
+  .search-results { position: absolute; left: 0; top: 100%; z-index: 60; width: 100%;
+    min-width: 230px; max-height: 280px; overflow: auto; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px #0008; }
+  .search-results .sr-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px;
+    cursor: pointer; font-size: 12px; font-weight: 400; letter-spacing: normal; color: var(--fg);
+    overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+  .search-results .sr-item:last-child { border-bottom: 0; }
+  .search-results .sr-item:hover, .search-results .sr-item.on { background: var(--chip); }
+  .search-results .sr-item b { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .search-results .sr-item span { color: var(--muted); min-width: 0; }
+  .node-card.search-hit { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .feed { display: flex; gap: 8px; }
+  input[type=text], select { flex: 1; min-width: 0; max-width: 100%; background: var(--bg); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: inherit; }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .tree-node { position: relative; margin-left: 20px; padding-left: 16px; }
+  .tree-node::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+                      border-left: 1px dashed var(--line); }
+  .tree-node::before { content: ""; position: absolute; left: 0; top: 12px; width: 14px;
+                       border-top: 1px dashed var(--line); }
+  .tree-node:last-child::after { bottom: auto; height: 12px; }
+  .tree-node.root { margin-left: 0; padding-left: 0; }
+  .tree-node.root::before, .tree-node.root::after { display: none; }
+  .branchbtn { font-size: 11px; padding: 0 5px; color: var(--muted); line-height: 1.4; }
+  .branchbtn:hover { color: var(--accent); }
+
+  .canvas { position: relative; height: 460px; overflow: hidden; cursor: grab;
+            touch-action: none; border: 1px solid var(--line);
+            border-radius: 8px; background-color: var(--bg);
+            background-image: radial-gradient(var(--line) 1px, transparent 1px);
+            background-size: 20px 20px; }
+  .stage .canvas { flex: 1; height: auto; min-height: 360px; }
+  .canvas-inner { position: relative; transform-origin: 0 0; width: 0; height: 0; }
+  .canvas.panning { cursor: grabbing; }
+  .canvas-links { position: absolute; left: 0; top: 0; width: 1px; height: 1px;
+                  pointer-events: none; overflow: visible; }
+  .canvas-links path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .65; }
+  .canvas-links path.temp { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .9; }
+  .canvas-links path.hit { stroke: transparent; stroke-width: 16; pointer-events: stroke;
+                           cursor: pointer; opacity: 1; }
+  .canvas-links path.selected { stroke: var(--warn); stroke-width: 3; opacity: 1; }
+  .link-bar { margin-top: 8px; padding: 8px 10px; background: var(--bg);
+              border: 1px solid var(--accent); border-radius: 6px; font-size: 12px; }
+  .link-bar .feed { margin-top: 6px; flex-wrap: wrap; align-items: center; }
+  .link-bar select { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+                     border-radius: 6px; padding: 4px; }
+  .canvas-menu { position: fixed; z-index: 1100; min-width: 210px; padding: 6px;
+                 background: var(--panel2); border: 1px solid var(--accent);
+                 border-radius: 8px; box-shadow: 0 6px 20px #0008; }
+  .canvas-menu button { display: block; width: 100%; text-align: left;
+                        font-size: 12px; padding: 6px 8px; }
+  .inspector { position: absolute; right: 12px; top: 12px; width: 292px; z-index: 20;
+    max-height: calc(100% - 24px); overflow: auto; cursor: default;
+    box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word;
+    background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px;
+    padding: 10px 12px; font-size: 12px; box-shadow: 0 6px 20px #0008; }
+  .inspector h3 { margin: 0 0 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .inspector h3 .spacer { flex: 1; }
+  .inspector .row { margin: 4px 0; color: var(--muted); }
+  .inspector .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .inspector .i-head { display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 12px; font-weight: 600; color: var(--accent); user-select: none; }
+  .inspector .i-head:hover { color: var(--fg); }
+  .inspector .i-head .caret { color: var(--muted); font-size: 10px; width: 10px; }
+  .inspector .i-body { margin-top: 5px; }
+  .inspector .feed { flex-wrap: wrap; }
+  .inspector input[type=text] { min-width: 120px; font-size: 12px; }
+  .inspector .goal-full, .inspector .rule-full { margin: 4px 0; padding: 5px 7px;
+    background: var(--bg); border-radius: 5px; }
+  .inspector .i-goal-head { display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 11px; color: var(--accent); user-select: none; overflow-wrap: anywhere; }
+  .inspector .i-goal-head:hover { color: var(--fg); }
+  .inspector .i-goal-head .caret { color: var(--muted); font-size: 10px; width: 10px; flex-shrink: 0; }
+  .inspector .i-goal-body { margin-top: 5px; }
+  .inspector .goal-full .lnk { font-size: 11px; padding: 0 4px; border: none; background: none;
+    color: var(--accent); cursor: pointer; }
+  .inspector .progress-sec { margin-top: 5px; padding: 6px 7px; background: var(--panel2);
+    border-radius: 5px; }
+  .inspector .progress-label { font-size: 11px; color: var(--accent); font-weight: 600;
+    margin-bottom: 3px; }
+  .inspector .progress-body { font-size: 11px; color: var(--fg); white-space: pre-wrap;
+    word-break: break-word; max-height: 240px; overflow: auto; }
+  .inspector .progress-body.mono { font-family: ui-monospace, Consolas, monospace;
+    font-size: 10px; color: var(--muted); }
+  .inspector .brief-full { margin: 4px 0; padding: 6px 8px; background: var(--bg);
+    border-radius: 5px; color: var(--fg); white-space: pre-wrap;
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0; max-width: 100%; }
+  .inspector .edit-box { margin-top: 6px; }
+  .inspector .edit-box #ie-input { display: block; width: 100%; box-sizing: border-box;
+    min-width: 0; font-size: 12px; line-height: 1.6; resize: vertical; }
+  .inspector .edit-btns, .inspector .goal-btns { display: flex; gap: 6px;
+    margin-top: 6px; flex-wrap: wrap; }
+  .inspector .goal-intent { font-size: 12px; line-height: 1.6; word-break: break-word; }
+  .inspector textarea { flex: 1; min-width: 180px; max-width: 100%; background: var(--bg); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit;
+    font-size: 12px; resize: vertical; }
+  .inspector .rule-full .txt { color: var(--fg); }
+  .inspector .tags { color: var(--muted); font-size: 11px; }
+  .node-card.selected-card { border-color: var(--accent); box-shadow: 0 0 0 2px #6ea8fe44; }
+  .node-card.box-selected { border-color: var(--ok); box-shadow: 0 0 0 2px #4ade8044; }
+  #box-select { position: absolute; display: none; border: 1px dashed var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none;
+    z-index: 30; }
+  .node-card { position: absolute; width: 228px; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    box-shadow: 0 2px 10px #0005; cursor: grab; user-select: none; }
+  .node-card.has-goals { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 2px 10px #0005; }
+  .node-card.has-goals .head .nid::after { content: " ●"; color: var(--accent); font-size: 9px; vertical-align: 2px; }
+  .node-card .goal-badge { font-size: 10px; padding: 0 5px; border-radius: 8px; line-height: 16px;
+    background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent);
+    font-weight: 600; white-space: nowrap; }
+  .node-card .goal-badge.none { background: var(--chip); color: var(--muted); font-weight: 400; }
+  .node-card .goal-badge.brief { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+  .node-card .goal-badge.subtree { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .node-card .goal-badge.running { background: color-mix(in srgb, var(--warn) 30%, transparent);
+    color: var(--warn); }
+  .node-card .goal-badge.wait { background: color-mix(in srgb, var(--ok) 28%, transparent);
+    color: var(--ok); }
+  .node-card .goal-badge.wait-sub { background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok); font-weight: 400; }
+  .node-card.running-card { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn), 0 2px 10px #0005; }
+  .node-card .card-state { font-size: 10px; color: var(--muted); margin-top: 4px;
+    line-height: 15px; word-break: break-all; }
+  .node-card .card-exec { font-size: 10px; color: var(--warn); margin-top: 4px;
+    font-family: ui-monospace, Consolas, monospace; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .node-card:active { cursor: grabbing; }
+  .node-card .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .node-card .card-tags { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .node-card .card-brief { font-size: 11px; color: var(--ok); margin-top: 4px;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    white-space: pre-wrap; }
+  .node-card .card-goal { font-size: 11px; color: var(--muted); margin-top: 4px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .node-card .card-actions { margin-top: 6px; display: flex; gap: 5px; flex-wrap: wrap; }
+  .node-card .card-status { font-size: 10px; color: var(--muted); background: var(--chip);
+    border-radius: 4px; padding: 1px 6px; line-height: 16px; }
+  .node-card button { font-size: 11px; padding: 1px 6px; }
+  .node-card .rule-detail, .node-card .tree-edit { margin: 6px 0 0; font-size: 11px; }
+  .port { position: absolute; top: 20px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--panel); }
+  .port.in { left: -7px; } .port.out { right: -7px; cursor: crosshair; background: var(--warn); }
+
+  .node-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .nid { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .role { font-size: 11px; color: var(--muted); }
+  .spec { font-size: 11px; color: var(--accent); }
+  .cat { font-size: 11px; color: var(--warn); }
+  .caps { font-size: 11px; color: var(--accent); background: var(--chip);
+          padding: 0 6px; border-radius: 4px; }
+  .inh { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+         padding: 0 6px; border-radius: 4px; }
+  button.rulebtn { font-size: 11px; padding: 1px 6px; color: var(--accent); }
+  .ruleedit { margin: 6px 0 8px 20px; padding: 8px; background: var(--bg);
+              border: 1px solid var(--line); border-radius: 6px; }
+  .ruleedit input { flex: 1; }
+  .rsel { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+          border-radius: 6px; padding: 4px; width: 100%; min-height: 84px; }
+  .rsel option { padding: 2px 5px; border-radius: 3px; }
+  .rsel option:checked { background: var(--accent); color: #0b1020; }
+  .ruleedit .feed { display: flex; gap: 6px; }
+  .ruleedit .hint { margin-top: 6px; word-break: break-all; }
+  .rule-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px;
+               padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .rule-form .feed input { min-width: 0; }
+  .rule-list { display: flex; flex-direction: column; gap: 8px; }
+  .rule-item { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .rule-item .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rule-item .rid { color: var(--accent); font-weight: 600; font-size: 13px; }
+  .rule-item .w { background: var(--chip); border-radius: 4px; padding: 0 6px; font-size: 11px; }
+  .rule-item .tags { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .rule-item .txt { font-size: 12px; color: var(--fg); margin-top: 4px; }
+  .rule-item button { font-size: 11px; padding: 1px 6px; }
+  .hint.warn { color: var(--warn); }
+  .rule-detail { margin: 6px 0 8px 2px; padding: 8px 10px; border-left: 2px solid var(--accent);
+                 background: var(--bg); border-radius: 0 6px 6px 0; }
+  .rule-detail .txt { margin-top: 4px; font-size: 12px; }
+  .tree-edit { margin: 6px 0 8px 2px; padding: 8px 10px; border-left: 2px solid var(--warn);
+               background: var(--bg); border-radius: 0 6px 6px 0; }
+  .tree-edit .feed { margin-top: 6px; flex-wrap: wrap; }
+  .tree-edit select { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+                      border-radius: 6px; padding: 4px; }
+  .goal { font-size: 12px; color: var(--muted); margin: 3px 0 3px 16px;
+          padding-left: 8px; border-left: 1px dotted var(--line); }
+  .st { font-size: 11px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
+  .st.executed { color: var(--warn); } .st.accepted { color: var(--ok); }
+  .st.failed { color: var(--err); } .st.pending { color: var(--muted); }
+  .st.running { color: var(--warn); font-weight: 600; }
+  ul.items { list-style: none; padding: 0; margin: 0; }
+  ul.items li { border-top: 1px solid var(--line); padding: 10px 0; }
+  ul.items li:first-child { border-top: none; }
+  .item-top { display: flex; gap: 10px; align-items: flex-start; }
+  .item-top .txt { flex: 1; min-width: 0; }
+  .intent { font-size: 13px; word-break: break-all; }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .preview { font-size: 12px; color: var(--muted); margin-top: 6px;
+    background: var(--bg); border-radius: 5px; padding: 7px 9px;
+    max-height: 66px; overflow: hidden; }
+  .actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .actions button { padding: 4px 9px; font-size: 12px; }
+  table.log { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  table.log td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top;
+                 overflow-wrap: anywhere; word-break: break-word; }
+  table.log td:first-child { color: var(--muted); white-space: nowrap; width: 62px;
+                             overflow: hidden; text-overflow: ellipsis; }
+  table.log td:nth-child(2) { color: var(--accent); white-space: nowrap; width: 132px;
+                              overflow: hidden; text-overflow: ellipsis; }
+  .empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+  #exec-hint { color: var(--accent); }
+  #exec-hint.done { color: var(--ok); } #exec-hint.err { color: var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <h1>决策树</h1>
+  <span id="badge" class="badge">连接中</span>
+  <span class="spacer"></span>
+  <nav class="statusbar">
+    <span class="stat" title="节点数 / 父节点数"><span class="k">节点</span><b id="c-nodes">–</b></span>
+    <span class="stat"><span class="k">待办</span><b id="c-pending">–</b></span>
+    <span class="stat"><span class="k">待验收</span><b id="c-executed">–</b></span>
+    <span class="stat"><span class="k">失败</span><b id="c-failed" class="warn">–</b></span>
+    <span class="stat" title="今日调用次数 / 异常线额度"><span class="k">今日调用</span><b id="c-budget">–</b></span>
+  </nav>
+  <span id="updated" class="hint"></span>
+  <button onclick="refresh()">刷新</button>
+</header>
+<main>
+  <div class="layout">
+    <div class="stage">
+      <section id="tree-section" style="flex:1; display:flex; flex-direction:column; margin-bottom:0;">
+        <h2>
+          <div class="node-search">
+            <input type="text" id="node-search-input" placeholder="查找节点：编号 / 名称" autocomplete="off"
+                   oninput="searchInput()" onkeydown="searchKey(event)" />
+            <span class="search-count" id="search-count"></span>
+            <div class="search-results" id="search-results" style="display:none"></div>
+          </div>
+          <span class="spacer"></span>
+          <button onclick="zoomBy(1/1.2)" title="缩小">−</button>
+          <span class="w" id="zoom-label">100%</span>
+          <button onclick="zoomBy(1.2)" title="放大">＋</button>
+          <button onclick="resetView()" title="复位视图">复位</button>
+        </h2>
+        <div class="canvas" id="tree">
+          <div class="canvas-inner" id="tree-inner">
+            <svg class="canvas-links" id="tree-links"></svg>
+            <div id="tree-cards"></div>
+            <div id="box-select"></div>
+          </div>
+          <div class="inspector" id="node-inspector" style="display:none"></div>
+        </div>
+        <div class="canvas-menu" id="canvas-menu" style="display:none"></div>
+        <div id="link-bar"></div>
+        <div class="hint">空白处拖动画布、滚轮缩放；按住 Shift + 空白处拖拽可框选多节点，再拖拽选中节点整体移动；拖卡片调位置；从右侧圆点拖线指定子节点、从左侧圆点拖线指定父节点；点连线可选中并改两端或断开；点击卡片查看详细信息（可编辑标题与目标）；空白处右键创建节点，在节点上右键创建其子节点。</div>
+      </section>
+    </div>
+
+    <div class="sidebar-handle" id="sidebar-handle" onclick="toggleSidebar()" title="展开/收起侧边栏">
+      <span class="arrow" id="sb-arrow">◀</span><span>信息</span>
+    </div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="body">
+        <section data-sec="config">
+          <div class="sec-head" onclick="toggleSection('config')"><span class="caret" id="caret-config">▾</span>运行配置</div>
+          <div class="sec-body">
+            <div class="hint">工作目录（HYTREE_WORKSPACE）：执行模型读写文件与运行命令的根目录，改动即时生效、无需重启。留空不会清空配置。</div>
+            <div class="feed">
+              <input type="text" id="cfg-workspace" placeholder="留空恢复默认 workspace" />
+              <button class="primary" onclick="saveWorkspace()">应用</button>
+              <button onclick="applyConfig({workspace:'',clear_workspace:true})">恢复默认</button>
+            </div>
+            <div class="hint" id="cfg-hint"></div>
+            <div class="hint" style="margin-top:8px">验收兜底命令：目标执行完后由承载层运行，退出码非 0 直接判 failed 并沉淀教训。留空不启用；支持 {workspace} / {node} / {gid} 占位。</div>
+            <div class="feed">
+              <input type="text" id="cfg-verify" placeholder="例如 powershell -File build_check.ps1" />
+              <input type="text" id="cfg-vtimeout" style="max-width:86px" placeholder="超时秒" />
+              <button class="primary" onclick="saveVerify()">应用</button>
+            </div>
+            <div class="hint" id="cfg-vhint"></div>
+            <div class="hint" style="margin-top:6px">命令超时（秒）：run_command 单次上限，外部 CLI 较慢时调大。</div>
+            <div class="feed">
+              <input type="text" id="cfg-ctimeout" style="max-width:86px" placeholder="默认 30" />
+              <button onclick="saveCommandTimeout()">应用</button>
+            </div>
+            <div class="hint" style="margin-top:8px">WorkBuddy 无头入口：节点规格选 workbuddy_cli 后由该命令执行。stdin 收 context JSON（intent/brief/rules_text/lessons…），stdout 需输出 {"result","trace","ok"}。留空则该规格执行时明确报「未配置」。</div>
+            <div class="feed">
+              <input type="text" id="cfg-wbcli" placeholder="例如 python C:/path/to/headless_runner.py" />
+              <input type="text" id="cfg-wbtimeout" style="max-width:86px" placeholder="超时秒" />
+              <button class="primary" onclick="saveWorkbuddy()">应用</button>
+            </div>
+            <div class="feed">
+              <input type="text" id="cfg-cbargs" placeholder="额外参数（默认 --permission-mode bypassPermissions）" />
+            </div>
+            <div class="feed">
+              <select id="cfg-cbmodel"></select>
+              <button class="primary" onclick="saveWorkbuddy()">应用</button>
+            </div>
+            <div class="hint" id="cfg-wbhint"></div>
+            <div class="hint" style="margin-top:8px">监管无头入口：配置后监管模型由该命令接管（默认 hy4）。stdin 收 {"system","user"}，stdout 输出一个监管动作 JSON；留空则用 hy4。</div>
+            <div class="feed">
+              <input type="text" id="cfg-wbsup" placeholder="例如 python C:/path/to/supervisor_runner.py" />
+              <input type="text" id="cfg-wbsuptimeout" style="max-width:86px" placeholder="超时秒" />
+              <button class="primary" onclick="saveWorkbuddySupervisor()">应用</button>
+            </div>
+            <div class="hint" id="cfg-wbsuphint"></div>
+            <div class="hint" style="margin-top:8px">外部依据：iWiki 文档、企业微信文档/聊天整理、人工笔记等作为监管判断的客观事实。命令输出或文件内容二选一/可叠加，留空不注入；TTL 内复用缓存。</div>
+            <div class="feed">
+              <input type="text" id="cfg-extcmd" placeholder="外部依据命令（如 wecom-cli doc ...）" />
+              <input type="text" id="cfg-extfile" placeholder="外部依据文件路径" />
+              <input type="text" id="cfg-extttl" style="max-width:80px" placeholder="TTL秒" />
+              <button class="primary" onclick="saveExternalFacts()">应用</button>
+            </div>
+            <div class="hint" id="cfg-exthint"></div>
+            <div class="hint" style="margin-top:8px">通道凭据：PerfSight MCP 走 QQ 端点 + Bearer Key（内网端点被网关拦）；iWiki / TAPD 走宿主注入鉴权，无需配置。Key 不回显、不进日志，留空不修改。</div>
+            <div class="feed">
+              <input type="text" id="cfg-perfsight-key" placeholder="留空不修改；填 mcp_ 开头 Key" />
+              <button class="primary" onclick="saveChannels()">应用</button>
+            </div>
+            <div class="hint" id="cfg-channelhint"></div>
+            <div class="hint" style="margin-top:6px">一键预设：</div>
+            <div class="feed" id="cfg-presets"></div>
+          </div>
+        </section>
+        <section data-sec="goals">
+          <div class="sec-head" onclick="toggleSection('goals')"><span class="caret" id="caret-goals">▾</span>全部目标 <span class="count" id="goals-count"></span>
+            <span class="spacer"></span>
+            <button class="primary" id="exec-all" onclick="event.stopPropagation();execAll(this)">执行全部待办</button>
+          </div>
+          <div class="sec-body"><div class="hint" id="exec-hint"></div><ul class="items" id="goals"></ul></div>
+        </section>
+        <section data-sec="failed">
+          <div class="sec-head" onclick="toggleSection('failed')"><span class="caret" id="caret-failed">▾</span>执行失败 <span class="count" id="fail-count"></span></div>
+          <div class="sec-body"><ul class="items" id="failed"></ul></div>
+        </section>
+        <section data-sec="log">
+          <div class="sec-head" onclick="toggleSection('log')"><span class="caret" id="caret-log">▾</span>最近日志</div>
+          <div class="sec-body"><table class="log"><tbody id="log"></tbody></table></div>
+        </section>
+        <section data-sec="rules">
+          <div class="sec-head" onclick="toggleSection('rules')"><span class="caret" id="caret-rules">▾</span>规范目录 <span class="count" id="rules-count"></span>
+            <span class="spacer"></span>
+            <button class="primary" onclick="event.stopPropagation();openRuleForm(null)">新增规范</button>
+          </div>
+          <div class="sec-body">
+          <div class="rule-form" id="rule-form" style="display:none">
+            <input type="text" id="rf-id" placeholder="规范 id（英文引用键）" />
+            <input type="text" id="rf-alias" placeholder="中文别名（便于阅读）" />
+            <div class="feed">
+              <input type="text" id="rf-weight" placeholder="权重 0~1" style="max-width:110px" />
+              <select multiple id="rf-tools" class="rsel" size="4"></select>
+              <input type="text" id="rf-plugin" placeholder="插件名（可空）" />
+            </div>
+            <input type="text" id="rf-text" placeholder="约束文本" />
+            <input type="text" id="rf-hint" placeholder="技能提示（可空）" />
+            <div class="feed">
+              <button class="primary" onclick="saveRuleDef()">保存</button>
+              <button onclick="closeRuleForm()">取消</button>
+            </div>
+            <div class="hint" id="rf-known"></div>
+          </div>
+          <div class="rule-list" id="rule-list"></div>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, body) {
+  const opt = body ? {method:"POST", headers:{"Content-Type":"application/json"},
+                     body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+const NODE_W = 228, COL = 290, ROW = 150;
+let _pos = {}, _flat = [], _drag = null, _link = null, _canvasTree = [];
+let _zoom = 1, _pan = {x: 0, y: 0}, _panning = null, _selectedLink = null, _selectedNode = null;
+let _inspectorEdit = null;
+let _collapsed = new Set();
+const POS_KEY = "hytree_node_pos", VIEW_KEY = "hytree_canvas_view";
+let _treeHash = "";   // 树数据指纹：与上次相同则跳过画布全量重绘
+let _subtreeGoals = {};   // nodeId -> 子树目标总数（含本节点与所有后代）
+let _subtreeStatus = {};  // nodeId -> 子树各状态计数
+let _activeAncestors = new Set();  // 有后代正在执行/排队的节点（含执行节点自身）
+const ST_LABEL = {pending:"待办", running:"执行中", executed:"待验收", failed:"失败", accepted:"已验收"};
+const ST_KEYS = ["pending","running","executed","failed","accepted"];
+const _goalProgress = new Set();   // 展开进展的目标 gid 集合
+let _progressItems = [];          // 最近执行轨迹（含实时进行中的）
+let _progressActive = new Set();  // 正在执行的 gid
+let _progressByNode = {};         // nid -> 正在执行的进度项
+let _progressKey = "";            // 进度指纹：变化才重绘卡片/详情
+let _progressTimer = null;
+let _execLocal = null;        // 请求已发出但后端尚未上报：{label, nid, t0}
+let _boxSelect = null;    // 框选状态 {sx,sy,cx,cy}（世界坐标）
+const _boxSelected = new Set();   // 框选选中的节点 id 集合
+let _multiDrag = null;    // 多节点整体拖拽 {ids, sx, sy, origins}
+
+function treeHash(tree) {
+  // 轻量指纹：只取影响画布渲染的字段（id/标题/职责/目标/规范/子节点递归）。
+  // 直接 JSON.stringify 整棵树再 djb2 哈希，避免引入额外依赖。
+  let h = 5381;
+  const s = JSON.stringify(tree);
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36) + ":" + s.length;
+}
+
+function savedPos() {
+  try { return JSON.parse(localStorage.getItem(POS_KEY) || "{}"); }
+  catch (e) { return {}; }
+}
+function savePos() {
+  try { localStorage.setItem(POS_KEY, JSON.stringify(_pos)); } catch (e) {}
+}
+function saveView() {
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({zoom: _zoom, pan: _pan})); } catch (e) {}
+}
+function loadView() {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) || "{}");
+    if (v.zoom) _zoom = Math.min(2.5, Math.max(0.4, v.zoom));
+    if (v.pan) _pan = {x: v.pan.x || 0, y: v.pan.y || 0};
+  } catch (e) {}
+}
+function applyView() {
+  const inner = $("tree-inner");
+  if (inner) inner.style.transform = `translate(${_pan.x}px, ${_pan.y}px) scale(${_zoom})`;
+  const label = $("zoom-label");
+  if (label) label.textContent = Math.round(_zoom * 100) + "%";
+}
+function zoomBy(factor, mx, my) {
+  const box = $("tree").getBoundingClientRect();
+  if (mx === undefined) { mx = box.width / 2; my = box.height / 2; }
+  const next = Math.min(2.5, Math.max(0.4, _zoom * factor));
+  _pan.x = mx - (mx - _pan.x) / _zoom * next;
+  _pan.y = my - (my - _pan.y) / _zoom * next;
+  _zoom = next; applyView(); saveView();
+}
+function resetView() {
+  _zoom = 1; _pan = {x: 0, y: 0}; applyView(); saveView();
+}
+
+function layoutTree(tree) {
+  const saved = savedPos();
+  const out = [];
+  const walk = (nodes, parent, depth) => {
+    for (const n of nodes || []) {
+      out.push({id: n.id, node: n, parent, depth});
+      walk(n.children, n.id, depth + 1);
+    }
+  };
+  walk(tree, "", 0);
+  // 位置按完整树分配，折叠只影响可见性，不改变其它节点的自动布局
+  const counters = {};
+  _pos = {};
+  out.forEach(n => {
+    const i = counters[n.depth] = (counters[n.depth] || 0) + 1;
+    _pos[n.id] = saved[n.id] || {x: 30 + n.depth * COL, y: 24 + (i - 1) * ROW};
+  });
+  if (!_collapsed.size) return out;
+  const parentOf = Object.fromEntries(out.map(n => [n.id, n.parent]));
+  return out.filter(n => {
+    let cur = parentOf[n.id];
+    while (cur) {
+      if (_collapsed.has(cur)) return false;
+      cur = parentOf[cur];
+    }
+    return true;
+  });
+}
+
+function portY(id) { return (_pos[id] || {y: 0}).y + 26; }
+
+function drawLinks() {
+  const svg = $("tree-links");
+  if (!svg) return;
+  let d = "";
+  _flat.forEach(n => {
+    if (!n.parent || !_pos[n.parent]) return;
+    const x1 = _pos[n.parent].x + NODE_W, y1 = portY(n.parent);
+    const x2 = _pos[n.id].x, y2 = portY(n.id);
+    const path = `M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}`;
+    const sel = _selectedLink && _selectedLink.parent === n.parent &&
+                _selectedLink.child === n.id;
+    d += `<path class="${sel ? "selected" : ""}" d="${path}" />`;
+    d += `<path class="hit" d="${path}" data-parent="${esc(n.parent)}" data-child="${esc(n.id)}" />`;
+  });
+  if (_link && _link.cur) {
+    const x1 = _link.mode === "child" ? _pos[_link.from].x + NODE_W : _pos[_link.from].x;
+    const y1 = portY(_link.from);
+    d += `<path class="temp" d="M ${x1} ${y1} C ${x1 + 70} ${y1}, ${_link.cur.x - 70} ${_link.cur.y}, ${_link.cur.x} ${_link.cur.y}" />`;
+  }
+  svg.innerHTML = d;
+}
+
+// --- 框选多节点 ----------------------------------------------------------
+function drawBoxSelect() {
+  const el = $("box-select");
+  if (!el || !_boxSelect) return;
+  const {sx, sy, cx, cy} = _boxSelect;
+  const x = Math.min(sx, cx), y = Math.min(sy, cy);
+  const w = Math.abs(cx - sx), h = Math.abs(cy - sy);
+  el.style.display = "block";
+  el.style.left = x + "px";
+  el.style.top = y + "px";
+  el.style.width = w + "px";
+  el.style.height = h + "px";
+}
+
+function hideBoxSelect() {
+  const el = $("box-select");
+  if (el) el.style.display = "none";
+}
+
+function updateBoxSelected() {
+  if (!_boxSelect) return;
+  const {sx, sy, cx, cy} = _boxSelect;
+  const x1 = Math.min(sx, cx), y1 = Math.min(sy, cy);
+  const x2 = Math.max(sx, cx), y2 = Math.max(sy, cy);
+  _boxSelected.clear();
+  _flat.forEach(n => {
+    const p = _pos[n.id];
+    if (!p) return;
+    // 节点卡片的世界坐标矩形（NODE_W 宽，约 90px 高估算）
+    const nx = p.x, ny = p.y, nw = NODE_W, nh = 90;
+    if (nx < x2 && nx + nw > x1 && ny < y2 && ny + nh > y1) {
+      _boxSelected.add(n.id);
+    }
+  });
+  applyBoxSelected();
+}
+
+function applyBoxSelected() {
+  document.querySelectorAll(".node-card").forEach(c => {
+    c.classList.toggle("box-selected", _boxSelected.has(c.dataset.id));
+  });
+}
+
+function cardHtml(n) {
+  const x = _pos[n.id] || {x: 0, y: 0};
+  const isParent = n.node.children && n.node.children.length;
+  const own = n.node.rules || [], eff = n.node.effective_rules || [];
+  const d = _ruleDetail[n.id] || {};
+  const goalCount = (n.node.goals || []).length;
+  const subtree = _subtreeGoals[n.id] || 0;          // 含本节点的子树目标总数
+  const descCount = subtree - goalCount;             // 仅后代的目标数
+  const hasAnyGoal = subtree > 0;
+  const live = _progressByNode[n.id];
+  const queued = live && live.status === "queued";
+  const subLive = !live && _activeAncestors.has(n.id);
+  const anyQueued = Object.values(_progressByNode).some(x => x.status === "queued");
+  const anyRunning = Object.values(_progressByNode).some(x => x.status === "running");
+  const subLabel = anyQueued && !anyRunning ? "子树排队中" : "子树执行中";
+  const activeCard = live || _activeAncestors.has(n.id);
+  const st = _subtreeStatus[n.id] || {};
+  const goals = n.node.goals || [];
+  const ownWait = goals.filter(g => g.status === "executed").length;
+  const subWait = Math.max(0, (st.executed || 0) - ownWait);
+  let h = `<div class="node-card${hasAnyGoal ? " has-goals" : ""}${activeCard ? " running-card" : ""}" data-id="${esc(n.id)}" style="left:${x.x}px;top:${x.y}px">`;
+  h += `<span class="port in" data-in="${esc(n.id)}"></span><span class="port out" data-out="${esc(n.id)}"></span>`;
+  h += `<div class="head">`;
+  if (isParent) h += `<button class="branchbtn" title="展开/折叠子节点"
+    onclick="toggleBranch('${esc(n.id)}')">${_collapsed.has(n.id) ? "▸ " + (n.node.children || []).length : "▾"}</button>`;
+  h += `<span class="nid">${esc(n.node.title || n.id)}</span>
+    ${n.node.title ? `<span class="tags">${esc(n.id)}</span>` : ""}
+    <span class="role">${isParent ? "父" : "子"}${n.node.manual ? " · 人工" : ""}</span>
+    ${goalCount ? `<span class="goal-badge" title="该节点有 ${goalCount} 个目标">⚡ 目标 ${goalCount}</span>`
+      : (descCount ? `<span class="goal-badge subtree" title="子树（子节点及后代）有 ${descCount} 个目标">◇ 子树目标 ${descCount}</span>`
+        : `<span class="goal-badge none" title="该节点暂无目标">无目标</span>`)}
+    ${n.node.brief ? `<span class="goal-badge brief" title="该节点有自定义职责说明">📋 职责</span>` : ""}
+    ${ownWait ? `<span class="goal-badge wait" title="本节点有 ${ownWait} 个目标待验收">✓ 待验收 ${ownWait}</span>` : ""}
+    ${subWait ? `<span class="goal-badge wait-sub" title="子树（子节点及后代）有 ${subWait} 个目标待验收">◇ 子树待验收 ${subWait}</span>` : ""}
+    ${live ? `<span class="goal-badge running" title="${queued ? "等待决策锁释放" : esc(live.gid) + " 正在执行"}">⏳ ${queued ? "排队中" : "执行中"}</span>` : ""}
+    ${subLive ? `<span class="goal-badge running" title="子树中有目标正在执行">⏳ ${subLabel}</span>` : ""}
+    ${!isParent && n.node.model ? `<span class="spec">${esc(n.node.model)}</span>` : ""}
+    ${n.node.category ? `<span class="cat">&lt;${esc(n.node.category)}&gt;</span>` : ""}</div>`;
+  if (n.node.brief) h += `<div class="card-brief">${esc(n.node.brief)}</div>`;
+  h += `<div class="card-tags">${own.length ? "规范 " + esc(aliasList(own)) : "无规范"}
+    ${(eff.filter(v => !own.includes(v)).length) ? " · 继承 " + esc(aliasList(eff.filter(v => !own.includes(v)))) : ""}</div>`;
+  const stParts = ST_KEYS.filter(k => st[k]).map(k => `${ST_LABEL[k]} ${st[k]}`);
+  if (stParts.length) h += `<div class="card-state" title="本节点及所有后代的目标状态">状态 ${esc(stParts.join(" · "))}</div>`;
+  if (goals.length) h += `<div class="card-goal">${esc(goals.map(g => g.intent).join("；"))}</div>`;
+  if (live) {
+    const steps = live.steps || [];
+    h += queued
+      ? `<div class="card-exec">⏳ 请求已发出，等待决策锁…</div>`
+      : `<div class="card-exec" title="${esc(live.gid)} 实时轨迹">⏳ ${esc(live.gid)} · ${steps.length} 步${steps.length ? " · " + esc(steps[steps.length - 1].slice(0, 70)) : ""}</div>`;
+  }
+  h += `<div class="card-actions">
+    <span class="card-status">规范 ${(d.effective || []).length}</span></div>`;
+  return h + "</div>";
+}
+
+function renderCanvas(tree) {
+  _canvasTree = tree;
+  _flat = layoutTree(tree);
+  // 预计算每个节点的子树目标总数（本节点 + 所有后代），供卡片标注父节点。
+  _subtreeGoals = {};
+  _subtreeStatus = {};
+  const countSub = n => {
+    const acc = {pending:0, running:0, executed:0, failed:0, accepted:0, total:0};
+    for (const g of (n.goals || [])) {
+      acc.total++;
+      if (ST_KEYS.includes(g.status)) acc[g.status]++;
+    }
+    for (const c of (n.children || [])) {
+      const s = countSub(c);
+      for (const k of [...ST_KEYS, "total"]) acc[k] += s[k];
+    }
+    _subtreeGoals[n.id] = acc.total;
+    _subtreeStatus[n.id] = acc;
+    return acc;
+  };
+  for (const r of tree) countSub(r);
+  // 父链映射必须用【完整树】：_flat 在折叠后会被过滤掉隐藏节点，
+  // 执行节点一旦被折叠隐藏，用 _flat 冒泡会在第一步断链。
+  const parentOf = {};
+  const buildParents = (nodes, p) => {
+    for (const n of nodes || []) {
+      parentOf[n.id] = p;
+      buildParents(n.children, n.id);
+    }
+  };
+  buildParents(tree, "");
+  _activeAncestors = new Set();
+  for (const nid of Object.keys(_progressByNode)) {
+    let cur = nid;
+    while (cur && !_activeAncestors.has(cur)) {
+      _activeAncestors.add(cur);
+      cur = parentOf[cur] || "";
+    }
+  }
+  // 无限坐标：inner 与连线层都不设边界，SVG 靠 overflow:visible 渲染任意正负坐标
+  $("tree-cards").innerHTML = _flat.map(cardHtml).join("");
+  drawLinks();
+  renderLinkBar();
+  renderInspector();
+  // 选中态 class 由 renderInspector 之外的卡片高亮统一处理，这里只补一次高亮，
+  // 不再重复调用 selectNode（避免二次 renderInspector + 全量 toggle class）。
+  if (_selectedNode) {
+    document.querySelectorAll(".node-card").forEach(c =>
+      c.classList.toggle("selected-card", c.dataset.id === _selectedNode));
+  }
+  if (_searchHit) {
+    document.querySelectorAll(".node-card").forEach(c =>
+      c.classList.toggle("search-hit", c.dataset.id === _searchHit));
+  }
+  // 框选选中态在卡片重建后需要重新应用（若仍有选中）
+  applyBoxSelected();
+  applyView();
+}
+
+function canvasPoint(e) {
+  const box = $("tree").getBoundingClientRect();
+  return {x: (e.clientX - box.left - _pan.x) / _zoom,
+          y: (e.clientY - box.top - _pan.y) / _zoom};
+}
+
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest("#canvas-menu")) closeCanvasMenu();
+  if (e.target.closest("#node-inspector")) return;
+  const hit = e.target.closest("path.hit");
+  if (hit) {
+    selectLink(hit.dataset.parent, hit.dataset.child);
+    e.preventDefault(); return;
+  }
+  const out = e.target.closest(".port.out");
+  const inp = e.target.closest(".port.in");
+  if (out || inp) {
+    _link = {from: (out || inp).dataset.out || (out || inp).dataset.in,
+             mode: out ? "child" : "parent", cur: canvasPoint(e)};
+    e.preventDefault(); e.stopPropagation(); drawLinks(); return;
+  }
+  const card = e.target.closest(".node-card");
+  if (!card && e.target.closest("#tree")) {
+    closeInspector();
+    if (_selectedLink) { _selectedLink = null; drawLinks(); renderLinkBar(); }
+    // Shift + 空白处拖拽 = 框选多节点；普通拖拽 = 平移画布
+    if (e.shiftKey) {
+      const p = canvasPoint(e);
+      _boxSelect = {sx: p.x, sy: p.y, cx: p.x, cy: p.y};
+      e.preventDefault(); return;
+    }
+    _boxSelected.clear();
+    applyBoxSelected();
+    _panning = {sx: e.clientX, sy: e.clientY, px: _pan.x, py: _pan.y};
+    $("tree").classList.add("panning");
+    e.preventDefault(); return;
+  }
+  if (!card || e.target.closest("button,select,input,.port")) return;
+  const id = card.dataset.id;
+  if (_selectedLink) { _selectedLink = null; drawLinks(); renderLinkBar(); }
+  // 若该节点已被框选选中，则拖拽 = 整体移动所有选中节点
+  if (_boxSelected.has(id) && _boxSelected.size > 1) {
+    const origins = {};
+    _boxSelected.forEach(nid => { origins[nid] = {x: _pos[nid].x, y: _pos[nid].y}; });
+    _multiDrag = {ids: [..._boxSelected], sx: e.clientX, sy: e.clientY, origins, moved: false};
+    e.preventDefault(); return;
+  }
+  selectNode(id);
+  _drag = {id, sx: e.clientX, sy: e.clientY, px: _pos[id].x, py: _pos[id].y};
+  card.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+
+document.addEventListener("pointermove", e => {
+  if (_panning) {
+    _pan.x = _panning.px + e.clientX - _panning.sx;
+    _pan.y = _panning.py + e.clientY - _panning.sy;
+    applyView(); return;
+  }
+  if (_link) { _link.cur = canvasPoint(e); drawLinks(); return; }
+  if (_boxSelect) {
+    const p = canvasPoint(e);
+    _boxSelect.cx = p.x; _boxSelect.cy = p.y;
+    drawBoxSelect();
+    updateBoxSelected();
+    return;
+  }
+  if (_multiDrag) {
+    const dx = (e.clientX - _multiDrag.sx) / _zoom;
+    const dy = (e.clientY - _multiDrag.sy) / _zoom;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) _multiDrag.moved = true;
+    _multiDrag.ids.forEach(nid => {
+      const o = _multiDrag.origins[nid];
+      _pos[nid].x = o.x + dx;
+      _pos[nid].y = o.y + dy;
+      const card = document.querySelector(`.node-card[data-id="${CSS.escape(nid)}"]`);
+      if (card) { card.style.left = _pos[nid].x + "px"; card.style.top = _pos[nid].y + "px"; }
+    });
+    drawLinks(); return;
+  }
+  if (!_drag) return;
+  const p = _pos[_drag.id];
+  p.x = _drag.px + (e.clientX - _drag.sx) / _zoom;
+  p.y = _drag.py + (e.clientY - _drag.sy) / _zoom;
+  const card = document.querySelector(`.node-card[data-id="${CSS.escape(_drag.id)}"]`);
+  if (card) { card.style.left = p.x + "px"; card.style.top = p.y + "px"; }
+  drawLinks();
+});
+
+document.addEventListener("pointerup", async e => {
+  if (_link) {
+    const {from, mode} = _link;
+    _link = null;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const card = el && el.closest(".node-card");
+    if (card && card.dataset.id !== from) {
+      const body = mode === "child"
+        ? {op: "move", node: card.dataset.id, parent: from}   // 从父端口拉线 → 指定子节点
+        : {op: "move", node: from, parent: card.dataset.id};  // 从子端口拉线 → 指定父节点
+      const r = await api("/api/tree/edit", body);
+      $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+      $("exec-hint").textContent = r.msg || (r.ok ? "已改父节点" : "操作失败");
+      refresh();
+    } else drawLinks();
+    return;
+  }
+  if (_panning) {
+    _panning = null;
+    $("tree").classList.remove("panning");
+    saveView(); return;
+  }
+  if (_boxSelect) {
+    _boxSelect = null;
+    hideBoxSelect();
+    applyBoxSelected();
+    return;
+  }
+  if (_multiDrag) {
+    const md = _multiDrag;
+    _multiDrag = null;
+    if (!md.moved) {
+      // 没拖动（只是点击）：恢复原位，改为单选该节点看详情
+      md.ids.forEach(nid => {
+        _pos[nid].x = md.origins[nid].x;
+        _pos[nid].y = md.origins[nid].y;
+        const card = document.querySelector(`.node-card[data-id="${CSS.escape(nid)}"]`);
+        if (card) { card.style.left = _pos[nid].x + "px"; card.style.top = _pos[nid].y + "px"; }
+      });
+      drawLinks();
+      if (e.target.closest(".node-card")) {
+        selectNode(e.target.closest(".node-card").dataset.id);
+      }
+    } else {
+      savePos();
+    }
+    return;
+  }
+  if (_drag) { _drag = null; savePos(); }
+});
+
+$("tree").addEventListener("contextmenu", canvasContextMenu);
+$("tree").addEventListener("wheel", e => {
+  // 鼠标在详情面板（inspector）或其它内部可滚动区域时，滚动面板本身，不缩放画布
+  if (e.target.closest("#node-inspector") || e.target.closest("#canvas-menu") ||
+      e.target.closest(".link-bar")) {
+    return;
+  }
+  e.preventDefault();
+  const box = $("tree").getBoundingClientRect();
+  zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12,
+         e.clientX - box.left, e.clientY - box.top);
+}, {passive: false});
+
+try {
+  const c = JSON.parse(localStorage.getItem("hytree_collapsed") || "[]");
+  if (Array.isArray(c)) _collapsed = new Set(c);
+} catch (e) {}
+loadView();
+
+function nodeHtml(n, root) {
+  const isParent = n.children && n.children.length;
+  let h = `<div class="tree-node ${root ? "root" : ""}">`;
+  h += `<div class="node-head">`;
+  if (isParent) h += `<button class="branchbtn" onclick="toggleBranch('${esc(n.id)}')">${_collapsed.has(n.id) ? "▸" : "▾"}</button>`;
+  h += `<span class="nid">${esc(n.id)}</span>`;
+  h += `<span class="role">${isParent ? "父" : "子"}</span>`;
+  if (!isParent && n.model) h += `<span class="spec">${esc(n.model)}</span>`;
+  if (n.category) h += `<span class="cat">&lt;${esc(n.category)}&gt;</span>`;
+  const own = n.rules || [], eff = n.effective_rules || [];
+  if (own.length) h += `<span class="caps">规范 ${esc(aliasList(own))}</span>`;
+  else h += `<span class="inh">无规范</span>`;
+  const inherited = eff.filter(x => !own.includes(x));
+  if (inherited.length) h += `<span class="inh">继承 ${esc(aliasList(inherited))}</span>`;
+  const d = _ruleDetail[n.id] || {};
+  const nEff = (d.effective || []).length;
+  h += `<button class="rulebtn" onclick="toggleNodeRules('${esc(n.id)}')">规范 ${nEff} ${_openDetail.has(n.id) ? "▾" : "▸"}</button>`;
+  h += `<button class="rulebtn" onclick="toggleTreeEdit('${esc(n.id)}')">编辑 ${_openTreeEdit.has(n.id) ? "▾" : "▸"}</button></div>`;
+  if (_openDetail.has(n.id)) h += ruleDetailHtml(n.id, d);
+  if (_openTreeEdit.has(n.id)) h += treeEditHtml(n);
+  (n.goals || []).forEach(g => {
+    h += `<div class="goal">${esc(g.intent)}<span class="st ${esc(g.status)}">${esc(g.status)}</span>${g.clearer ? " +" : ""}</div>`;
+  });
+  if (!_collapsed.has(n.id))
+    (n.children || []).forEach(c => { h += nodeHtml(c, false); });
+  return h + "</div>";
+}
+
+function ruleDetailHtml(nid, d) {
+  return `<div class="rule-detail">
+    <div class="tags"><b>自身</b>：${esc((d.own || []).length ? aliasList(d.own) : "—")}
+      ${d.parent ? ` · 父节点 ${esc(d.parent)}` : ""}</div>
+    <div class="tags"><b>继承</b>：${esc((d.inherited || []).length ? aliasList(d.inherited) : "—")}</div>
+    <div class="txt"><b>有效（按权重）</b>：${esc((d.effective || []).length
+      ? d.effective.map(x => `${aliasOf(x)}(w=${d.weights[x]})`).join("  ") : "—")}</div>
+    <div class="tags"><b>开启工具</b>：${esc((d.tools || []).join(", ") || "—")}
+      ${(d.plugins || []).length ? ` · <b>插件</b>：${esc(d.plugins.join(", "))}` : ""}
+      ${d.openAll ? "（无规范时放开全部）" : ""}</div>
+    <div class="feed" style="margin-top:6px">
+      <button class="rulebtn" onclick="toggleRuleEdit('${esc(nid)}',this)">改规范</button>
+    </div>
+  </div>`;
+}
+
+function treeEditHtml(n, scope = "c") {
+  const opts = _nodeIds.filter(x => x !== n.id)
+    .map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  const nid = esc(n.id), s = esc(scope);
+  const call = op => `submitTreeEdit('${nid}','${op}','${s}')`;
+  return `<div class="tree-edit">
+    <div class="feed">
+      <span class="w">模型规格</span>
+      <select id="te-${s}-model-${nid}">
+        <option value="" ${!n.model ? "selected" : ""}>未指派</option>
+        <option value="hy4" ${n.model === "hy4" ? "selected" : ""}>hy4</option>
+        <option value="hy4-flash" ${n.model === "hy4-flash" ? "selected" : ""}>hy4-flash</option>
+        <option value="workbuddy_cli" ${n.model === "workbuddy_cli" ? "selected" : ""}>workbuddy_cli</option>
+      </select>
+      <button class="primary" onclick="${call('set_model')}">保存</button>
+    </div>
+    <div class="feed">
+      <span class="w">挂到父节点</span>
+      <select id="te-${s}-parent-${nid}">
+        <option value="">（游离根）</option>${opts}
+      </select>
+      <button onclick="${call('move')}">移动</button>
+      <button onclick="${call('detach')}">脱离父节点</button>
+      <button class="del" onclick="${call('prune')}">删除空节点</button>
+      <button onclick="${call('set_manual')}">${n.manual ? "取消保护" : "保护节点"}</button>
+    </div>
+  </div>`;
+}
+
+function toggleTreeEdit(nid) {
+  if (_openTreeEdit.has(nid)) _openTreeEdit.delete(nid);
+  else _openTreeEdit.add(nid);
+  renderInspector();
+}
+
+async function submitTreeEdit(nid, op, scope = "c") {
+  const body = {op, node: nid};
+  if (op === "set_model") body.value = $(`te-${scope}-model-${nid}`).value;
+  if (op === "move") body.parent = $(`te-${scope}-parent-${nid}`).value;
+  if (op === "set_manual") {
+    const nd = (_flat.find(x => x.id === nid) || {}).node || {};
+    body.value = !nd.manual;
+  }
+  const r = await api("/api/tree/edit", body);
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已应用" : "操作失败");
+  refresh(true);
+}
+
+function closeCanvasMenu() {
+  $("canvas-menu").style.display = "none";
+}
+
+function canvasContextMenu(e) {
+  if (!e.target.closest("#tree") || e.target.closest("#node-inspector")) return;
+  e.preventDefault();
+  const w = canvasPoint(e);
+  const card = e.target.closest(".node-card");
+  const menu = $("canvas-menu");
+  menu.innerHTML = card
+    ? `<button onclick="ctxCreate('${esc(card.dataset.id)}', ${w.x}, ${w.y})">创建「${esc(card.dataset.id)}」的子节点</button>
+       <button class="del" onclick="ctxDelete('${esc(card.dataset.id)}')">删除「${esc(card.dataset.id)}」节点</button>`
+    : `<button onclick="ctxCreate('', ${w.x}, ${w.y})">新建节点（根节点）</button>`;
+  menu.style.left = e.clientX + "px";
+  menu.style.top = e.clientY + "px";
+  menu.style.display = "block";
+}
+
+async function ctxCreate(parent, x, y) {
+  closeCanvasMenu();
+  const r = await api("/api/tree/edit", {op: "create", node: "", parent: parent || ""});
+  if (r.ok && r.op && r.op.node) {
+    const nid = r.op.node;
+    _pos[nid] = {x: Math.round(x), y: Math.round(y)};
+    savePos();
+    const node = {id: nid, layer: 0, depth: 0, model: null, title: "", brief: "",
+                  manual: true, rules: [], effective_rules: [], category: "",
+                  goals: [], children: []};
+    const p = parent ? findTreeNode(_canvasTree, parent) : null;
+    if (p) { node.layer = (p.layer || 0) + 1; p.children.push(node); }
+    else _canvasTree.push(node);
+    _nodeIds.push(nid);
+    if (!expandAncestors(nid)) renderCanvas(_canvasTree);
+  }
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已创建" : "创建失败");
+  refresh(true);
+}
+
+async function ctxDelete(nid) {
+  closeCanvasMenu();
+  const r = await api("/api/tree/edit", {op: "prune", node: nid});
+  if (r.ok) {
+    delete _pos[nid];
+    savePos();
+    _collapsed.delete(nid);
+    try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+    _openTreeEdit.delete(nid);
+    _openDetail.delete(nid);
+    if (_selectedNode === nid) closeInspector();
+  }
+  const hint = $("exec-hint");
+  hint.className = "hint " + (r.ok ? "done" : "err");
+  hint.textContent = r.msg || (r.ok ? "已删除" : "删除失败");
+  refresh(true);
+}
+
+function startInspectorEdit(type, gid) {
+  _inspectorEdit = {type, gid};
+  renderInspector();
+}
+
+function cancelInspectorEdit() {
+  _inspectorEdit = null;
+  renderInspector();
+}
+
+async function saveInspectorEdit() {
+  if (!_inspectorEdit || !_selectedNode) return;
+  const value = $("ie-input").value;
+  const kind = _inspectorEdit.type;
+  const opMap = {title: "set_title", add: "add_goal", goal: "set_goal", brief: "set_brief"};
+  const body = {op: opMap[kind] || "set_goal", node: _selectedNode, value};
+  if (kind === "goal") body.gid = _inspectorEdit.gid;
+  const r = await api("/api/tree/edit", body);
+  _inspectorEdit = null;
+  $("exec-hint").className = "hint " + (r.ok ? "done" : "err");
+  $("exec-hint").textContent = r.msg || (r.ok ? "已保存" : "保存失败");
+  refresh(true);
+}
+
+function renderLinkBar() {
+  const bar = $("link-bar");
+  if (!_selectedLink) { bar.innerHTML = ""; bar.className = ""; return; }
+  const {parent, child} = _selectedLink;
+  const ancestors = (id) => {
+    const out = new Set([id]);
+    let cur = id;
+    while (true) {
+      const n = _flat.find(x => x.id === cur);
+      if (!n || !n.parent || out.has(n.parent)) break;
+      out.add(n.parent); cur = n.parent;
+    }
+    return out;
+  };
+  const descendants = (id) => new Set(_flat.filter(x => ancestors(x.id).has(id)).map(x => x.id));
+  const badParent = descendants(child);   // 不能把子节点的后代设为父
+  const badChild = ancestors(parent);     // 不能把父节点的祖先设为子
+  const opts = (sel, bad) => _nodeIds.filter(x => !bad.has(x)).map(x =>
+    `<option value="${esc(x)}" ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
+  bar.className = "link-bar";
+  bar.innerHTML = `<b>连线</b> 父 <b>${esc(parent)}</b> → 子 <b>${esc(child)}</b>
+    <div class="feed">
+      <span>父节点</span><select id="lb-parent">${opts(parent, badParent)}</select>
+      <span>子节点</span><select id="lb-child">${opts(child, badChild)}</select>
+      <button class="primary" onclick="applyLinkEdit()">应用</button>
+      <button class="del" onclick="breakLink()">断开</button>
+      <button onclick="_selectedLink=null;renderCanvas(_canvasTree)">取消</button>
+    </div>`;
+}
+
+function selectLink(parent, child) {
+  _selectedLink = {parent, child};
+  drawLinks(); renderLinkBar();
+}
+
+async function applyLinkEdit() {
+  if (!_selectedLink) return;
+  const np = $("lb-parent").value, nc = $("lb-child").value;
+  const {parent, child} = _selectedLink;
+  if (np === nc) { $("exec-hint").className = "hint err";
+                   $("exec-hint").textContent = "父节点与子节点不能相同"; return; }
+  if (nc !== child) {
+    await api("/api/tree/edit", {op: "detach", node: child});
+    await api("/api/tree/edit", {op: "move", node: nc, parent});
+  }
+  if (np !== parent) {
+    const target = nc !== child ? nc : child;
+    await api("/api/tree/edit", {op: "move", node: target, parent: np});
+  }
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线两端已更新";
+  refresh(true);
+}
+
+async function breakLink() {
+  if (!_selectedLink) return;
+  await api("/api/tree/edit", {op: "detach", node: _selectedLink.child});
+  _selectedLink = null;
+  $("exec-hint").className = "hint done";
+  $("exec-hint").textContent = "连线已断开（子节点变为游离根）";
+  refresh(true);
+}
+
+function selectNode(nid) {
+  _selectedNode = nid;
+  renderInspector();
+  document.querySelectorAll(".node-card").forEach(c =>
+    c.classList.toggle("selected-card", c.dataset.id === nid));
+}
+
+function closeInspector() {
+  _selectedNode = null;
+  _inspectorEdit = null;
+  const el = $("node-inspector");
+  if (el) el.style.display = "none";
+  document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected-card"));
+}
+
+let _searchMatches = [], _searchIdx = -1, _searchHit = "";
+
+function searchNodes(q) {
+  const s = (q || "").trim().toLowerCase();
+  if (!s) return [];
+  const all = [];
+  const walk = (nodes, parent) => {
+    for (const n of nodes || []) {
+      all.push({id: n.id, title: n.title || "", parent});
+      walk(n.children, n.id);
+    }
+  };
+  walk(_canvasTree, "");
+  const rank = n => {
+    const id = n.id.toLowerCase(), t = n.title.toLowerCase();
+    if (id === s) return 0;
+    if (id.startsWith(s)) return 1;
+    if (t === s) return 2;
+    if (t.startsWith(s)) return 3;
+    if (id.includes(s)) return 4;
+    if (t.includes(s)) return 5;
+    return -1;
+  };
+  return all.map(n => ({...n, r: rank(n)})).filter(n => n.r >= 0)
+            .sort((a, b) => a.r - b.r || a.id.localeCompare(b.id));
+}
+
+function searchRender() {
+  const box = $("search-results"), cnt = $("search-count");
+  if (!box || !cnt) return;
+  if (!_searchMatches.length) {
+    box.style.display = "none"; box.innerHTML = "";
+    cnt.textContent = ($("node-search-input").value || "").trim() ? "无匹配" : "";
+    return;
+  }
+  box.innerHTML = _searchMatches.slice(0, 10).map((n, i) =>
+    `<div class="sr-item${i === _searchIdx ? " on" : ""}" onclick="gotoNode('${esc(n.id)}')">` +
+    `<b>${esc(n.id)}</b><span>${esc(n.title || "（无标题）")}</span></div>`).join("");
+  box.style.display = "block";
+  cnt.textContent = `${_searchMatches.length} 个匹配`;
+}
+
+function searchInput() {
+  _searchMatches = searchNodes($("node-search-input").value);
+  _searchIdx = _searchMatches.length ? 0 : -1;
+  searchRender();
+}
+
+function searchKey(e) {
+  if (e.key === "Escape") { $("search-results").style.display = "none"; return; }
+  if (!_searchMatches.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    _searchIdx = (_searchIdx + (e.key === "ArrowDown" ? 1 : -1) + _searchMatches.length)
+                 % _searchMatches.length;
+    searchRender(); return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    gotoNode(_searchMatches[Math.max(0, _searchIdx)].id);
+  }
+}
+
+function expandAncestors(nid) {
+  const parentOf = {};
+  const build = (nodes, p) => {
+    for (const n of nodes || []) { parentOf[n.id] = p; build(n.children, n.id); }
+  };
+  build(_canvasTree, "");
+  let cur = parentOf[nid], changed = false;
+  while (cur) { if (_collapsed.delete(cur)) changed = true; cur = parentOf[cur]; }
+  if (changed) {
+    try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+    renderCanvas(_canvasTree);
+  }
+  return changed;
+}
+
+function findTreeNode(nodes, id) {
+  for (const n of nodes || []) {
+    if (n.id === id) return n;
+    const hit = findTreeNode(n.children, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function centerNode(nid) {
+  const p = _pos[nid], box = $("tree").getBoundingClientRect();
+  if (!p || !box) return;
+  _pan.x = box.width / 2 - (p.x + NODE_W / 2) * _zoom;
+  _pan.y = box.height / 2 - (p.y + 40) * _zoom;
+  applyView(); saveView();
+}
+
+function gotoNode(nid) {
+  _searchHit = nid;
+  expandAncestors(nid);
+  centerNode(nid);
+  selectNode(nid);
+  document.querySelectorAll(".node-card").forEach(c => {
+    c.classList.toggle("search-hit", c.dataset.id === nid);
+    c.classList.toggle("selected-card", c.dataset.id === nid);
+  });
+  const i = _searchMatches.findIndex(n => n.id === nid);
+  $("search-results").style.display = "none";
+  if (i >= 0) {
+    $("search-count").textContent = `${i + 1}/${_searchMatches.length} · ${nid}`;
+    _searchIdx = (i + 1) % _searchMatches.length;
+  } else {
+    $("search-count").textContent = nid;
+  }
+}
+
+// codebuddy --help 的 --model 列表（v5.12.3 快照），服务未返回 codebuddy_models 时兜底
+const CB_MODELS = ("claude-sonnet-5,claude-sonnet-5-1m,claude-sonnet-4.6,claude-sonnet-4.6-1m,"
+  + "claude-opus-5,claude-opus-4.8,claude-opus-4.8-1m,claude-opus-4.7,claude-opus-4.7-1m,"
+  + "claude-opus-4.6,claude-opus-4.6-1m,gemini-3.1-pro,gemini-3.5-flash,"
+  + "gpt-6-astra,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna,gpt-5.5,gpt-5.4,gpt-5.3-codex,"
+  + "glm-5.3-ioa,glm-5.3-flash-ioa,glm-5.3-flashx,glm-5.2-ioa,glm-5.2-internal-ioa,glm-5v-turbo-ioa,"
+  + "minimax-m3-ioa,minimax-m2.7-ioa,kimi-k3-ioa,kimi-k2.8-preview,kimi-k2.7-ioa,kimi-k2.6-ioa,"
+  + "hy4-preview-ioa,hy3-ioa,echo,deepseek-v4.1-flash,deepseek-v4-pro-ioa").split(",");
+
+const ISEC_KEY = "hytree_inspector_secs";
+function iSecState() {
+  try { return JSON.parse(localStorage.getItem(ISEC_KEY) || "{}"); } catch (e) { return {}; }
+}
+function iSecOpen(key, title) {
+  const collapsed = !!iSecState()[key];
+  return `<div class="sec" data-isec="${key}">
+    <div class="i-head" onclick="toggleInspectorSec('${key}')">
+      <span class="caret" id="icaret-${key}">${collapsed ? "▸" : "▾"}</span>${title}</div>
+    <div class="i-body"${collapsed ? ' style="display:none"' : ""}>`;
+}
+function iSecClose() { return `</div></div>`; }
+function toggleInspectorSec(key) {
+  const sec = document.querySelector(`.inspector .sec[data-isec="${key}"]`);
+  if (!sec) return;
+  const body = sec.querySelector(".i-body");
+  const collapsed = body.style.display !== "none";
+  body.style.display = collapsed ? "none" : "";
+  const caret = $("icaret-" + key);
+  if (caret) caret.textContent = collapsed ? "▸" : "▾";
+  const state = iSecState();
+  state[key] = collapsed ? 1 : 0;
+  try { localStorage.setItem(ISEC_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+const IGOAL_KEY = "hytree_inspector_goals";
+function iGoalState() {
+  try { return JSON.parse(localStorage.getItem(IGOAL_KEY) || "{}"); } catch (e) { return {}; }
+}
+function iGoalOpen(gid, summary) {
+  const collapsed = !!iGoalState()[gid];
+  return `<div class="goal-full" data-igoal="${esc(gid)}">
+    <div class="i-goal-head" onclick="toggleInspectorGoal('${esc(gid)}')">
+      <span class="caret" id="igcaret-${esc(gid)}">${collapsed ? "▸" : "▾"}</span>${summary}</div>
+    <div class="i-goal-body"${collapsed ? ' style="display:none"' : ""}>`;
+}
+function iGoalClose() { return `</div></div>`; }
+function toggleInspectorGoal(gid) {
+  const box = document.querySelector(`.inspector .goal-full[data-igoal="${gid}"]`);
+  if (!box) return;
+  const body = box.querySelector(".i-goal-body");
+  const collapsed = body.style.display !== "none";
+  body.style.display = collapsed ? "none" : "";
+  const caret = $("igcaret-" + gid);
+  if (caret) caret.textContent = collapsed ? "▸" : "▾";
+  const state = iGoalState();
+  state[gid] = collapsed ? 1 : 0;
+  try { localStorage.setItem(IGOAL_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+function inspectorTyping() {
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest("#node-inspector")
+    && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"));
+}
+
+// 详情面板会被 8s 自动刷新与 1s 进度轮询重绘，先存下所有输入框的值与焦点，重绘后回填
+function captureInspectorInputs(el) {
+  const saved = {};
+  el.querySelectorAll("input[id], textarea[id], select[id]").forEach(x => {
+    let sel = null;
+    try { sel = x.selectionStart; } catch (e) {}
+    saved[x.id] = {v: x.value, focus: x === document.activeElement, sel};
+  });
+  return saved;
+}
+
+function restoreInspectorInputs(saved) {
+  for (const [id, s] of Object.entries(saved)) {
+    const x = document.getElementById(id);
+    if (!x) continue;
+    x.value = s.v;
+    if (s.focus) {
+      x.focus();
+      if (x.tagName !== "SELECT") {
+        try { x.setSelectionRange(s.sel, s.sel); } catch (e) {}
+      }
+    }
+  }
+}
+
+function renderInspector() {
+  const el = $("node-inspector");
+  if (!el) return;
+  const saved = captureInspectorInputs(el);
+  const n = _flat.find(x => x.id === _selectedNode);
+  if (!n) { el.style.display = "none"; return; }
+  const nd = n.node, d = _ruleDetail[n.id] || {};
+  const eff = d.effective || [];
+  let h = `<h3><span class="nid">${esc(n.id)}</span>
+    <span class="w">${nd.children && nd.children.length ? "父" : "子"}${nd.manual ? " · 已保护" : ""}</span>
+    <span class="spacer"></span><button onclick="closeInspector()">×</button></h3>`;
+  h += `<div class="row"><b>标题</b>：${esc(nd.title || n.id)}
+    <button onclick="startInspectorEdit('title','')">编辑</button></div>`;
+  if (_inspectorEdit && _inspectorEdit.type === "title")
+    h += `<div class="edit-box"><input type="text" id="ie-input" value="${esc(nd.title || "")}"
+      placeholder="留空恢复显示 id" />
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
+  h += `<div class="row">层级 ${esc(n.depth)} · 规格 ${esc(nd.model || "未指派")}
+    · 父 ${esc(n.parent || "（游离根）")}${nd.category ? ` · 归类 ${esc(nd.category)}` : ""}</div>`;
+  h += iSecOpen("brief", "职责说明");
+  h += `<div class="feed">
+    <span class="spacer" style="flex:1"></span>
+    <button class="primary" onclick="startInspectorEdit('brief','')">${nd.brief ? "编辑" : "＋ 添加"}</button></div>`;
+  if (nd.brief)
+    h += `<div class="brief-full" ondblclick="startInspectorEdit('brief','')" title="双击编辑">${esc(nd.brief)}</div>`;
+  else if (!(_inspectorEdit && _inspectorEdit.type === "brief"))
+    h += `<div class="row">无。填写该节点的专属背景/职责，如项目目录、负责范围。</div>`;
+  if (_inspectorEdit && _inspectorEdit.type === "brief")
+    h += `<div class="edit-box"><textarea id="ie-input" rows="4"
+      placeholder="例如：王者万象棋，项目目录 G:\\OSGame；你负责崩溃/卡死排查">${esc(nd.brief || "")}</textarea>
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
+  h += iSecClose();
+  const waitN = (nd.goals || []).filter(g => g.status === "executed").length;
+  h += iSecOpen("goals", `目标（${(nd.goals || []).length}）${waitN ? ` · 待验收 ${waitN}` : ""}`);
+  h += `<div class="feed">
+    ${waitN ? `<span class="w">待验收 ${waitN}</span>` : ""}
+    <span class="spacer" style="flex:1"></span>
+    <button class="primary" onclick="startInspectorEdit('add','')">＋ 新增目标</button></div>`;
+  if (_inspectorEdit && _inspectorEdit.type === "add")
+    h += `<div class="edit-box"><textarea id="ie-input" rows="3" placeholder="输入目标内容"></textarea>
+      <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+      <button onclick="cancelInspectorEdit()">取消</button></div></div>`;
+  const STATUS_RANK = {running: 0, pending: 1, failed: 2, executed: 3, accepted: 4};
+  const sortedGoals = [...(nd.goals || [])].sort(
+    (a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9));
+  h += sortedGoals.length ? sortedGoals.map(g => {
+    const hasProgress = g.conclusion || g.trace;
+    const showProgress = _goalProgress.has(g.gid);
+    const liveSteps = g.status === "running"
+      ? ((_progressItems.find(x => x.gid === g.gid) || {}).steps || []) : [];
+    const queuedLocal = _execLocal && _execLocal.nid === n.id && !_progressActive.size;
+    const execBtn = queuedLocal
+      ? `<button class="ok" disabled>排队中…</button>`
+      : g.status === "pending"
+      ? `<button class="ok" onclick="execGoal('${esc(n.id)}',this)">执行</button>`
+      : g.status === "running"
+        ? `<button class="ok" disabled>执行中…</button>`
+        : g.status === "executed"
+        ? `<button class="ok" onclick="reExecGoal('${esc(g.gid)}','${esc(n.id)}',this)">重新执行</button>`
+        : g.status === "failed"
+          ? `<button class="ok" onclick="retryAndExec('${esc(g.gid)}','${esc(n.id)}',this)">重试执行</button>`
+          : "";
+    const summary = `${esc(g.gid)} · ${esc(g.status)} · ${esc(g.intent.slice(0, 46))}${g.intent.length > 46 ? "…" : ""}`;
+    return iGoalOpen(g.gid, summary) + `<div class="goal-intent">${esc(g.intent)}</div>
+      <div class="goal-btns">${execBtn}
+        <button class="primary" onclick="startInspectorEdit('goal','${esc(g.gid)}')">编辑</button></div>
+      <div class="tags">${esc(g.gid)} · ${esc(g.status)}${g.clearer ? " · 已反哺" : ""}
+        ${hasProgress ? `<button class="lnk" onclick="toggleGoalProgress('${esc(g.gid)}')">${showProgress ? "收起进展 ▴" : "进展 ▾"}</button>` : ""}</div>
+      ${_inspectorEdit && _inspectorEdit.type === "goal" && _inspectorEdit.gid === g.gid
+        ? `<div class="edit-box"><textarea id="ie-input" rows="4">${esc(g.intent)}</textarea>
+           <div class="edit-btns"><button class="primary" onclick="saveInspectorEdit()">保存</button>
+           <button onclick="cancelInspectorEdit()">取消</button></div></div>` : ""}
+      ${queuedLocal ? `<div class="progress-sec"><div class="progress-label">排队中</div>
+        <div class="progress-body">请求已发出，等待监管/决策步释放决策锁；开始执行后这里会逐步显示工具轨迹。</div></div>` : ""}
+      ${g.status === "running" ? `<div class="progress-sec"><div class="progress-label">执行中 · 实时轨迹（${liveSteps.length} 步）</div>
+        <div class="progress-body mono">${esc(liveSteps.join("\n") || "等待模型第一次工具调用…")}</div></div>` : ""}
+      ${(g.lessons || []).length ? `<div class="progress-sec"><div class="progress-label">验收教训 / 拒绝原因</div>
+        <div class="tags">${g.lessons.map(x => `· ${esc(x)}`).join("<br>")}</div></div>` : ""}
+      ${g.status === "executed" ? `<div class="progress-sec"><div class="progress-label">待验收</div>
+        <textarea id="lr-${esc(g.gid)}" rows="3"
+          style="width:100%;margin-top:5px;font-size:11px;padding:4px 6px;box-sizing:border-box;min-width:0;resize:vertical" 
+          placeholder="验收失败原因（可选，会作为后续执行的教训）"></textarea>
+        <div class="feed" style="margin-top:5px">
+          <button class="ok" onclick="verdict('${esc(g.gid)}','accept',this)">通过</button>
+          <button class="warn" onclick="verdict('${esc(g.gid)}','reject',this)">拒绝</button>
+          <button class="del" onclick="delGoal('${esc(g.gid)}',this)">删除</button>
+        </div></div>` : ""}
+      ${["executed","failed","accepted"].includes(g.status) ? `
+        <div class="progress-sec"><div class="progress-label">结论文件</div>
+          <div class="feed" style="margin-top:5px">
+            <button onclick="window.open('/result/${esc(g.gid)}','_blank')">打开结论</button>
+            <a class="lnk" href="/result/${esc(g.gid)}.md" download>下载 .md</a>
+          </div>
+          <div class="tags">本地 output/${esc(g.gid)}.md（结论 / 验收建议 / 完整工具轨迹）</div></div>` : ""}
+      ${showProgress && hasProgress ? `
+        ${g.conclusion ? `<div class="progress-sec"><div class="progress-label">结论预览（${g.conclusion.length} 字，完整版见结论文件）</div><div class="progress-body">${esc(g.conclusion.slice(0,300))}${g.conclusion.length>300?"…":""}</div></div>` : ""}
+        ${g.trace ? `<div class="progress-sec"><div class="progress-label">工具轨迹（${g.trace.length} 字，完整版见结论文件）</div><div class="progress-body mono">${esc(g.trace.slice(0,300))}${g.trace.length>300?"…":""}</div></div>` : ""}` : ""}
+      ` + iGoalClose();
+  }).join("")
+    : '<div class="row">该节点暂无目标，点上方「＋ 新增目标」</div>';
+  h += iSecClose() + iSecOpen("rules", `规范（有效 ${eff.length}）`);
+  h += eff.length ? eff.map(id => {
+    const r = _ruleCache[id] || {};
+    return `<div class="rule-full"><div class="txt">${esc(r.alias || id)} · ${esc(id)}
+      (w=${esc(r.weight)})</div><div class="tags">${esc(r.text || "")}</div>
+      ${r.hint ? `<div class="tags">技能：${esc(r.hint)}</div>` : ""}
+      <div class="tags">工具 ${esc((r.tools || []).join(", ") || "—")}
+        ${r.plugin ? ` · 插件 ${esc(r.plugin)}` : ""}</div></div>`;
+  }).join("") : '<div class="row">无规范（放开全部工具）</div>';
+  h += `<div class="tags">自身：${esc(aliasList(d.own || []) || "—")}
+    · 继承：${esc(aliasList(d.inherited || []) || "—")}</div>`;
+  h += `<div class="tags">开启工具：${esc((d.tools || []).join(", ") || "—")}
+    ${(d.plugins || []).length ? " · 插件 " + esc(d.plugins.join(", ")) : ""}</div>` + iSecClose();
+  if (nd.children && nd.children.length)
+    h += iSecOpen("children", "子节点")
+      + `<div class="row">${esc(nd.children.map(c => c.id).join(" · "))}</div>` + iSecClose();
+  h += iSecOpen("settings", "节点设置");
+  h += treeEditHtml(nd, "i") + iSecClose();
+  el.innerHTML = h;
+  el.style.display = "block";
+  restoreInspectorInputs(saved);
+}
+
+function toggleSidebar() {
+  const sb = $("sidebar"), arrow = $("sb-arrow");
+  const on = sb.classList.toggle("open");
+  arrow.textContent = on ? "▶" : "◀";
+  try { localStorage.setItem("hytree_sidebar", on ? "1" : "0"); } catch (e) {}
+  if (on) refresh();   // 展开时立即刷新，补齐收起期间未更新的侧边栏内容
+}
+
+function toggleGoalProgress(gid) {
+  if (_goalProgress.has(gid)) _goalProgress.delete(gid);
+  else _goalProgress.add(gid);
+  renderInspector();   // 只重绘 inspector，不动画布
+}
+
+const SEC_KEY = "hytree_sections";
+function _secState() {
+  try { const s = JSON.parse(localStorage.getItem(SEC_KEY) || "{}"); return (s && typeof s === "object") ? s : {}; }
+  catch (e) { return {}; }
+}
+function toggleSection(key) {
+  const sec = document.querySelector(`.sidebar section[data-sec="${key}"]`);
+  if (!sec) return;
+  const state = _secState();
+  const collapsed = sec.classList.toggle("collapsed");
+  state[key] = collapsed ? 1 : 0;
+  try { localStorage.setItem(SEC_KEY, JSON.stringify(state)); } catch (e) {}
+  const caret = $("caret-" + key);
+  if (caret) caret.textContent = collapsed ? "▸" : "▾";
+}
+function applySectionState() {
+  const state = _secState();
+  for (const key of ["config","feed","goals","failed","log","rules"]) {
+    const sec = document.querySelector(`.sidebar section[data-sec="${key}"]`);
+    if (!sec) continue;
+    if (state[key]) {
+      sec.classList.add("collapsed");
+      const caret = $("caret-" + key);
+      if (caret) caret.textContent = "▸";
+    }
+  }
+}
+
+function toggleBranch(nid) {
+  if (_collapsed.has(nid)) _collapsed.delete(nid);
+  else _collapsed.add(nid);
+  try { localStorage.setItem("hytree_collapsed", JSON.stringify([..._collapsed])); } catch (e) {}
+  if (_selectedNode && !_flat.find(x => x.id === _selectedNode)) closeInspector();
+  renderCanvas(_canvasTree);
+}
+
+function toggleNodeRules(nid) {
+  if (_openDetail.has(nid)) _openDetail.delete(nid);
+  else _openDetail.add(nid);
+  refresh();
+}
+
+function itemHtml(it, kind) {
+  const btns = `<button class="ok" onclick="retryAndExec('${esc(it.gid)}','${esc(it.nid)}',this)">重试并执行</button>
+       <button class="del" onclick="delGoal('${esc(it.gid)}',this)">删除</button>`;
+  return `<li><div class="item-top"><div class="txt">
+      <div class="intent">${esc(it.intent)}</div>
+      <div class="meta">${esc(it.gid)} · ${esc(it.nid)}${it.criteria ? " · 量化建议 " + it.criteria + " 条" : ""}</div>
+      <div class="preview">${esc(it.preview)}</div></div>
+      <div class="actions">${btns}</div></div></li>`;
+}
+
+const aliasOf = id => (_ruleCache[id] && _ruleCache[id].alias) || id;
+const aliasList = ids => (ids || []).map(aliasOf).join(" · ");
+
+function flattenTree(nodes, parent = "") {
+  const out = [];
+  for (const n of nodes || []) {
+    out.push({id: n.id, own: n.rules || [], effective: n.effective_rules || [], parent});
+    out.push(...flattenTree(n.children, n.id));
+  }
+  return out;
+}
+
+function prepareRules(rs, tree) {
+  _knownTools = rs.known_tools || [];
+  _catalog = rs.rules || [];
+  _ruleCache = Object.fromEntries((rs.rules || []).map(x => [x.id, x]));
+  // 明细完全由 /api/overview 的树数据 + /api/rules 的目录推出，
+  // 不依赖后端新增字段，旧服务也能显示。
+  const detail = {};
+  for (const n of flattenTree(tree)) {
+    const eff = n.effective.filter(x => _ruleCache[x]);
+    const items = eff.map(x => _ruleCache[x]);
+    const tools = [...new Set(items.flatMap(x => x.tools || []))];
+    const plugins = items.map(x => x.plugin).filter(Boolean);
+    detail[n.id] = {
+      own: n.own, inherited: eff.filter(x => !n.own.includes(x)),
+      effective: eff, weights: Object.fromEntries(items.map(x => [x.id, x.weight])),
+      tools: eff.length ? tools : _knownTools,
+      plugins, parent: n.parent, openAll: !eff.length
+    };
+  }
+  _ruleDetail = detail;
+}
+
+function renderRuleList(rs) {
+  const list = rs.rules || [];
+  $("rules-count").textContent = list.length;
+  $("rule-list").innerHTML = list.length ? list.map(x =>
+    `<div class="rule-item"><div class="top">
+       <span class="rid">${esc(x.alias || x.id)}</span>
+       <span class="w">${esc(x.id)}</span><span class="w">w=${esc(x.weight)}</span>
+       <span class="spacer" style="flex:1"></span>
+       <button onclick="openRuleFormById('${esc(x.id)}')">编辑</button>
+       <button class="del" onclick="removeRuleDef('${esc(x.id)}')">删除</button>
+     </div>
+     <div class="txt">${esc(x.text)}</div>
+     ${x.hint ? `<div class="tags">技能：${esc(x.hint)}</div>` : ""}
+     <div class="tags">工具：${esc((x.tools || []).join(", ") || "（无）")}
+       ${x.plugin ? ` · 插件：${esc(x.plugin)}` : ""}</div>
+     </div>`).join("") : '<div class="empty">规范目录为空</div>';
+  $("rf-known").textContent = "已有工具引用：" + (rs.known_tools || []).join(" ") +
+    "；新实现放 workspace，用 run_command 调用";
+}
+
+function openRuleFormById(id) { openRuleForm(_ruleCache[id] || null); }
+
+function openRuleForm(x) {
+  _editing = true;
+  $("rule-form").style.display = "flex";
+  $("rf-id").value = x ? x.id : "";
+  $("rf-id").disabled = !!x;
+  $("rf-alias").value = x ? (x.alias || "") : "";
+  $("rf-weight").value = x ? x.weight : "0.5";
+  $("rf-text").value = x ? x.text : "";
+  $("rf-hint").value = x ? (x.hint || "") : "";
+  const sel = $("rf-tools");
+  sel.innerHTML = _knownTools.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  const chosen = x ? (x.tools || []) : [];
+  [...sel.options].forEach(o => { o.selected = chosen.includes(o.value); });
+  $("rf-plugin").value = x ? (x.plugin || "") : "";
+}
+
+function closeRuleForm() {
+  $("rule-form").style.display = "none";
+  _editing = false;
+  refresh();
+}
+
+async function saveRuleDef() {
+  const id = $("rf-id").value.trim();
+  if (!id) return;
+  const body = {
+    id, alias: $("rf-alias").value.trim(), weight: parseFloat($("rf-weight").value) || 0.5,
+    text: $("rf-text").value.trim(), hint: $("rf-hint").value.trim(),
+    tools: [...$("rf-tools").selectedOptions].map(o => o.value),
+    plugin: $("rf-plugin").value.trim()
+  };
+  const r = await api("/api/rules/define", body);
+  if (r.invalid_tools && r.invalid_tools.length) {
+    $("exec-hint").className = "hint warn";
+    $("exec-hint").textContent = "已丢弃无效工具引用：" + r.invalid_tools.join(" ");
+  }
+  closeRuleForm();
+}
+
+async function removeRuleDef(id) {
+  await api("/api/rules/remove", {id});
+  refresh();
+}
+
+let _refreshing = false, _refreshPending = false, _pendingForce = false;
+async function refresh(force = false) {
+  // 撞上正在进行的轮询时排队，绝不静默丢弃人工操作后的刷新
+  if (_refreshing) {
+    _refreshPending = true;
+    _pendingForce = _pendingForce || force;
+    return;
+  }
+  if (!force && (_executing || _editing || _drag || _link || _panning
+                 || _inspectorEdit || inspectorTyping())) return;
+  _refreshing = true;
+  try {
+    const [o, r, l, gs, rs, pg] = await Promise.all([
+      api("/api/overview"), api("/api/results"), api("/log"),
+      api("/api/goals"), api("/api/rules"), api("/api/progress")
+    ]);
+    applyProgress(pg);
+    // 页面刷新后若后端已有执行在跑，自动恢复 1s 级轮询
+    if ((pg.active || []).length && !_progressTimer)
+      _progressTimer = setInterval(async () => {
+        try {
+          const q = await api("/api/progress");
+          applyProgress(q);
+          if (!(q.active || []).length) { clearInterval(_progressTimer); _progressTimer = null; }
+        } catch (e) {}
+      }, 1000);
+    const c = o.counts, b = o.budget;
+    $("c-nodes").textContent = `${c.nodes} / ${c.parents}`;
+    $("c-pending").textContent = c.pending;
+    $("c-executed").textContent = c.executed;
+    $("c-failed").textContent = c.failed;
+    $("c-budget").textContent = `${b.today} / ${b.limit}`;
+    const badge = $("badge");
+    badge.textContent = b.halted ? "异常线已触发" : (o.paused ? "已暂停" :
+      (_progressActive.size ? "执行中"
+        : (o.activity === "supervise" ? "监管中" : (o.busy ? "决策中" : "运行中"))));
+    badge.className = "badge " + (b.halted ? "halt" : "live");
+    $("updated").textContent = `更新于 ${new Date().toLocaleTimeString()} · 间隔 ${o.interval}s · 累计 ${o.stats.steps} 步`;
+    const h = treeHash(o.tree || []);
+    if (force || h !== _treeHash) {
+      _treeHash = h;
+      // 树变了才重算规范明细与节点 id 列表、才重建画布（最大开销都在这）
+      prepareRules(rs, o.tree || []);
+      _nodeIds = flattenTree(o.tree || []).map(x => x.id);
+      renderCanvas(o.tree || []);
+    }
+    $("fail-count").textContent = r.failed.length;
+    const sidebarOpen = $("sidebar").classList.contains("open");
+    if (sidebarOpen) {
+      $("failed").innerHTML = r.failed.length ? r.failed.map(i => itemHtml(i,"failed")).join("")
+        : '<div class="empty">无执行失败项</div>';
+      const gl = gs.goals || [];
+      $("goals-count").textContent = gl.length;
+      $("goals").innerHTML = gl.length ? gl.map(x =>
+        `<li><div class="item-top"><div class="txt">
+          <div class="intent">${esc(x.intent)}</div>
+          <div class="meta">${esc(x.gid)} · ${esc(x.nid)}<span class="st ${esc(x.status)}">${esc(x.status)}</span></div>
+         </div><div class="actions">
+         ${x.status === "pending" ? `<button class="ok" onclick="execGoal('${esc(x.nid)}',this)">执行</button>` : ""}
+         <button class="del" onclick="delGoal('${esc(x.gid)}',this)">删除</button></div>
+         </div></li>`).join("") : '<div class="empty">树中没有目标</div>';
+      renderRuleList(rs);
+      $("log").innerHTML = (l.log || []).slice(0, 12).map(x => {
+        const msg = String(x.msg || "");
+        const short = msg.length > 240 ? msg.slice(0, 240) + "…（悬浮看全文）" : msg;
+        return `<tr><td title="${esc(x.ts)}">${esc(x.ts.slice(11,19))}</td>
+          <td title="${esc(x.action)}">${esc(x.action)}</td>
+          <td title="${esc(msg)}">${esc(short)}</td></tr>`;
+      }).join("");
+    }
+    // 编辑集中在详情面板，刷新后必须同步面板内容
+    if (_selectedNode && !_inspectorEdit && !inspectorTyping()) renderInspector();
+  } catch (e) {
+    $("badge").textContent = "服务不可达"; $("badge").className = "badge halt";
+  } finally {
+    _refreshing = false;
+    if (_refreshPending) {
+      const f = _pendingForce;
+      _refreshPending = false; _pendingForce = false;
+      refresh(f);
+    }
+  }
+}
+
+async function verdict(gid, action, btn) {
+  btn.disabled = true;
+  const box = $("lr-" + gid);
+  const reason = box ? box.value.trim() : "";
+  await api("/api/verdict", {gid, action, reason});
+  refresh(true);
+}
+
+let _executing = false;
+let _editing = false;
+let _catalog = [];
+let _knownTools = [];
+let _ruleCache = {};
+let _ruleDetail = {};
+const _openDetail = new Set();
+const _openTreeEdit = new Set();
+let _nodeIds = [];
+
+async function toggleRuleEdit(nid, btn) {
+  const box = document.querySelector(`.node-card[data-id="${CSS.escape(nid)}"]`)
+           || btn.closest(".tree-node");
+  if (!box) return;
+  const old = box.querySelector(".ruleedit");
+  if (old) { old.remove(); _editing = false; return; }
+  if (!_catalog.length) {
+    try { const d = await api("/api/rules");
+           _catalog = d.rules || []; _knownTools = d.known_tools || [];
+    } catch (e) { /* 目录不可用仍可手填 */ }
+  }
+  _editing = true;
+  const ids = (_ruleDetail[nid] || {}).own || [];
+  const div = document.createElement("div");
+  div.className = "ruleedit";
+  const opts = _catalog.map(r =>
+    `<option value="${esc(r.id)}" ${ids.includes(r.id) ? "selected" : ""}>${esc(r.alias || r.id)} · ${esc(r.id)} (w=${esc(r.weight)})</option>`).join("");
+  div.innerHTML = `<select multiple class="rsel" size="${Math.min(Math.max(_catalog.length, 3), 8)}">${opts}</select>
+    <div class="feed" style="margin-top:6px">
+      <button class="primary" onclick="saveRules('${esc(nid)}',this)">保存</button>
+      <button onclick="cancelRuleEdit(this)">取消</button>
+    </div><div class="hint">按住 Ctrl / Shift 多选；已选为高亮项。
+      新实现放 workspace，用 run_command 调用已有工具通道。</div>`;
+  if (box.classList.contains("node-card")) box.appendChild(div);
+  else box.insertBefore(div, box.children[1] || null);
+}
+
+function cancelRuleEdit(btn) {
+  btn.closest(".ruleedit").remove();
+  _editing = false;
+  refresh();
+}
+
+async function saveRules(nid, btn) {
+  const box = btn.closest(".ruleedit");
+  const ids = [...box.querySelector("select").selectedOptions].map(o => o.value);
+  btn.disabled = true;
+  await api("/api/rules/set", {node: nid, rules: ids});
+  _editing = false;
+  refresh();
+}
+
+async function runExec(body, label, btn) {
+  if (_executing) return;   // 已有执行在跑：直接忽略，不改任何按钮文字
+  _executing = true;
+  const hint = $("exec-hint");
+  hint.className = "hint";
+  const t0 = Date.now();
+  _execLocal = {label, nid: body.node || "", t0};
+  applyProgress({items: _progressItems, active: [..._progressActive]});
+  const tick = () => {
+    const sec = Math.round((Date.now()-t0)/1000);
+    const running = _progressItems.some(x => x.status === "running");
+    hint.textContent = running
+      ? `正在执行 ${label} … 已用时 ${sec}s（实时轨迹见节点卡片与详情面板）`
+      : `请求已发出，等待决策锁释放（监管/决策步可能正在运行）… 已等待 ${sec}s`;
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  // 执行期间 refresh 被 _executing 挡住，独立轮询进度，让节点与详情面板实时反映
+  _progressTimer = setInterval(async () => {
+    try { applyProgress(await api("/api/progress")); } catch (e) {}
+  }, 1000);
+  // 先收集再改文字：否则触发按钮已变"执行中…"就匹配不到、不会被禁用
+  const execBtns = [...document.querySelectorAll("button")].filter(b =>
+    b.textContent === "执行" || b.id === "exec-all");
+  const olds = execBtns.map(b => b.textContent);
+  execBtns.forEach(b => { b.disabled = true; });
+  if (btn) btn.textContent = "执行中…";
+  try {
+    const r = await api("/api/exec", body);
+    hint.className = "hint done";
+    hint.textContent = r.count
+      ? `已执行 ${r.count} 个目标：${Object.keys(r.done || {}).join(", ")}。结果请查看「待验收」或「执行失败」区。`
+      : "没有可执行的 pending 目标（目标已执行过或被删除）";
+  } catch (e) {
+    hint.className = "hint err";
+    hint.textContent = "执行请求失败：" + e;
+  } finally {
+    clearInterval(timer);
+    clearInterval(_progressTimer); _progressTimer = null;
+    execBtns.forEach((b, i) => { b.disabled = false; b.textContent = olds[i]; });
+    _execLocal = null;
+    _executing = false;
+    try { applyProgress(await api("/api/progress")); } catch (e) {}
+    refresh();
+  }
+}
+
+function applyProgress(p) {
+  _progressItems = p.items || [];
+  _progressActive = new Set(p.active || []);
+  const byNode = {};
+  for (const it of _progressItems)
+    if (_progressActive.has(it.gid) || it.status === "queued") byNode[it.nid] = it;
+  // 后端还没拿到锁时，用本地已发起状态立即在节点上显示「排队中」
+  if (_execLocal && _execLocal.nid && !_progressActive.size && !byNode[_execLocal.nid])
+    byNode[_execLocal.nid] = {gid: "", nid: _execLocal.nid, status: "queued", steps: []};
+  _progressByNode = byNode;
+  const key = (_execLocal ? "local" : "") + "|" + (p.waiting ? "w" : "") + "|" +
+    [..._progressActive].sort().join(",") + "|" +
+    _progressItems.map(x => x.gid + ":" + x.status + ":" + (x.steps || []).length).join(",");
+  if (key === _progressKey) return;
+  _progressKey = key;
+  if (_canvasTree.length && !_drag && !_link && !_panning) renderCanvas(_canvasTree);
+  if (_selectedNode && !_inspectorEdit && !inspectorTyping()) renderInspector();
+}
+
+function execGoal(nid, btn) { return runExec({node: nid}, nid, btn); }
+function execAll(btn) { return runExec({}, "全部待办", btn); }
+
+// failed 目标不在 pending 里，"执行/执行全部待办"都跑不到；
+// 先把状态放回 pending，再立即执行，避免两步操作卡住。
+async function retryAndExec(gid, nid, btn) {
+  if (_executing) return;
+  btn.disabled = true;
+  try {
+    const r = await api("/api/verdict", {gid, action: "retry"});
+    if (!r.ok) { $("exec-hint").className = "hint err";
+      $("exec-hint").textContent = `${gid} 状态不允许重试`; return; }
+    await runExec({node: nid}, nid, btn);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// executed 目标重新执行：先 reject（executed→pending 并清空结果），再执行。
+async function reExecGoal(gid, nid, btn) {
+  if (_executing) return;
+  btn.disabled = true;
+  try {
+    const box = $("lr-" + gid);
+    const reason = box ? box.value.trim() : "";
+    const r = await api("/api/verdict", {gid, action: "reject", reason});
+    if (!r.ok) { $("exec-hint").className = "hint err";
+      $("exec-hint").textContent = `${gid} 状态不允许重新执行`; return; }
+    await runExec({node: nid}, nid, btn);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function delGoal(gid, btn) {
+  btn.disabled = true;
+  await api("/api/delete", {gid});
+  refresh();
+}
+
+let _configPresets = [];
+async function loadConfig() {
+  const r = await api("/api/config");
+  $("cfg-workspace").value = r.saved || r.workspace;
+  $("cfg-verify").value = r.verify_command || "";
+  $("cfg-vtimeout").value = r.verify_timeout || "300";
+  $("cfg-ctimeout").value = r.command_timeout || "30";
+  $("cfg-wbcli").value = r.workbuddy_cli_command || "";
+  $("cfg-wbtimeout").value = r.workbuddy_cli_timeout || "900";
+  $("cfg-cbargs").value = r.codebuddy_extra_args || "";
+  const cbSel = $("cfg-cbmodel"), cur = r.codebuddy_model || "";
+  const models = (r.codebuddy_models || []).length ? r.codebuddy_models : CB_MODELS;
+  cbSel.innerHTML = `<option value="">CLI 默认（留空）</option>`
+    + (cur && !models.includes(cur) ? `<option value="${esc(cur)}">自定义：${esc(cur)}</option>` : "")
+    + models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+  cbSel.value = cur;
+  $("cfg-wbsup").value = r.workbuddy_supervisor_command || "";
+  $("cfg-wbsuptimeout").value = r.workbuddy_supervisor_timeout || "900";
+  $("cfg-extcmd").value = r.external_facts_command || "";
+  $("cfg-extfile").value = r.external_facts_file || "";
+  $("cfg-extttl").value = r.external_facts_ttl || "600";
+  extHint(r);
+  channelHint(r);
+  wbSupHint(r);
+  wbHint(r);
+  cfgHint(r);
+  cfgVHint(r);
+  _configPresets = r.presets || [];
+  $("cfg-presets").innerHTML = _configPresets.map(p =>
+    `<button onclick="applyPreset('${esc(p.name)}')" title="${esc(p.verify_command)}">${esc(p.alias)}</button>`).join("");
+}
+async function applyPreset(name) {
+  const p = _configPresets.find(x => x.name === name);
+  if (!p) return;
+  $("cfg-verify").value = p.verify_command;
+  $("cfg-vtimeout").value = p.verify_timeout;
+  await saveVerify();
+}
+function cfgHint(r) {
+  const src = r.env ? "启动环境变量" : (r.saved ? "网页配置" : "默认");
+  $("cfg-hint").textContent = `当前生效：${r.workspace}（${src}）`;
+}
+function cfgVHint(r) {
+  $("cfg-vhint").textContent = r.verify_command
+    ? `已启用：${r.verify_command}（超时 ${r.verify_timeout}s）` : "未启用（留空不校验）";
+}
+function wbHint(r) {
+  $("cfg-wbhint").textContent = r.workbuddy_cli_command
+    ? `已配置：${r.workbuddy_cli_command}（超时 ${r.workbuddy_cli_timeout}s）；权限：${r.codebuddy_extra_args || "默认 --permission-mode bypassPermissions"}；模型：${r.codebuddy_model || "CLI 默认"}；工作边界 G:/OSGame（cwd 越界拒绝）`
+    : "未配置；workbuddy_cli 规格执行会直接失败并留痕";
+}
+// 分区保存：每个按钮只提交自己那组字段，避免清空其它配置（尤其 workspace）
+async function applyConfig(patch) {
+  const r = await api("/api/config/set", patch);
+  if (!r.ok) { $("cfg-hint").textContent = r.error; return null; }
+  cfgHint(r); cfgVHint(r); wbHint(r); wbSupHint(r); extHint(r); channelHint(r);
+  return r;
+}
+function saveWorkspace() {
+  return applyConfig({workspace: $("cfg-workspace").value});
+}
+function saveVerify() {
+  return applyConfig({verify_command: $("cfg-verify").value,
+                      verify_timeout: $("cfg-vtimeout").value});
+}
+function saveCommandTimeout() {
+  return applyConfig({command_timeout: $("cfg-ctimeout").value});
+}
+function saveWorkbuddy() {
+  return applyConfig({workbuddy_cli_command: $("cfg-wbcli").value,
+                      workbuddy_cli_timeout: $("cfg-wbtimeout").value,
+                      codebuddy_extra_args: $("cfg-cbargs").value,
+                      codebuddy_model: $("cfg-cbmodel").value});
+}
+function wbSupHint(r) {
+  $("cfg-wbsuphint").textContent = r.workbuddy_supervisor_command
+    ? `监管已接管：${r.workbuddy_supervisor_command}（超时 ${r.workbuddy_supervisor_timeout}s）`
+    : "监管模型：hy4（未配置无头入口）";
+}
+function saveWorkbuddySupervisor() {
+  return applyConfig({workbuddy_supervisor_command: $("cfg-wbsup").value,
+                      workbuddy_supervisor_timeout: $("cfg-wbsuptimeout").value});
+}
+function extHint(r) {
+  const on = r.external_facts_command || r.external_facts_file;
+  $("cfg-exthint").textContent = on
+    ? `外部依据已启用：${r.external_facts_command || '（无命令）'} ${r.external_facts_file || ''}（TTL ${r.external_facts_ttl}s）`
+    : "未启用（不注入外部依据）";
+}
+function saveExternalFacts() {
+  return applyConfig({external_facts_command: $("cfg-extcmd").value,
+                      external_facts_file: $("cfg-extfile").value,
+                      external_facts_ttl: $("cfg-extttl").value});
+}
+function channelHint(r) {
+  $("cfg-channelhint").textContent = r.perfsight_key_set
+    ? `PerfSight Key 已配置（${r.perfsight_key_hint}…，不回显）；iWiki / TAPD 走宿主注入鉴权`
+    : "PerfSight Key 未配置（perfsight_mcp 会报未配置）；iWiki / TAPD 走宿主注入鉴权";
+}
+function saveChannels() {
+  return applyConfig({perfsight_api_key: $("cfg-perfsight-key").value});
+}
+
+// 恢复侧边栏状态（默认收起）
+if (localStorage.getItem("hytree_sidebar") === "1") {
+  $("sidebar").classList.add("open");
+  $("sb-arrow").textContent = "▶";
+}
+// 恢复侧边栏各卡片折叠状态
+applySectionState();
+loadConfig();
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("sidebar").classList.contains("open"))
+    toggleSidebar();
+});
+refresh();
+setInterval(() => refresh(), 8000);
+</script>
+</body>
+</html>

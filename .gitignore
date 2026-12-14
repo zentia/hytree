@@ -1,4 +1,7 @@
 .env
+legacy/.env
+nav.db
+nav.db-journal
 tree.json
 hytree.db
 hytree.db-wal
