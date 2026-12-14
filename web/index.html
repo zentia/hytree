@@ -475,7 +475,12 @@ function mdToHtml(src){
     .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>')
     .replace(/\u0000I(\d+)\u0000/g, (m,i)=>inlines[+i]||'');
   let para=[], list=null, quote=[], table=[], out=[];
-  const flushPara = () => { if(para.length){ out.push('<p>'+inline(para.join('<br>'))+'</p>'); para=[]; } };
+  const flushPara = () => {
+    while(para.length && !para[0].trim()) para.shift();
+    while(para.length && !para[para.length-1].trim()) para.pop();
+    if(para.length) out.push('<p>'+inline(para.join('<br>'))+'</p>');
+    para=[];
+  };
   const flushList = () => { if(list){ out.push(`<${list.tag}>`+list.items.map(x=>'<li>'+inline(x)+'</li>').join('')+`</${list.tag}>`); list=null; } };
   const flushQuote= () => { if(quote.length){ out.push('<blockquote>'+inline(quote.join('<br>'))+'</blockquote>'); quote=[]; } };
   const flushTable= () => {
@@ -491,6 +496,7 @@ function mdToHtml(src){
   for(const line of s.split('\n')){
     const bm=line.match(/^\u0000B(\d+)\u0000$/);
     if(bm){ flushAll(); out.push(blocks[+bm[1]]||''); continue; }
+    if(!line.trim()){ flushAll(); continue; }  // 空行分段，不产生空 <p> 与尾随 <br>
     if(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)){ flushAll(); out.push('<hr>'); continue; }
     const h=line.match(/^(#{1,6})\s+(.*)$/);
     if(h){ flushAll(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); continue; }
