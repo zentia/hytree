@@ -15,7 +15,7 @@
 | 智能 | 混元 hy4 / hy4-flash 驱动 | 无大模型调用，关键词规则 + 人工分类 |
 | 运行方式 | 常驻服务 + decide/supervise/executor 闭环 | 一次性同步 + 手动「同步」「自动归类」，无常驻调度 |
 | 数据来源 | 人工投喂 intent、AISee/PerfSight/iWiki 通道 | WorkBuddy 本地库只读同步 + 手工/bug/反馈单录入 |
-| 出口 | 执行结果写 output/*.md | `workbuddy://` 深链唤起客户端 |
+| 出口 | 执行结果写 output/*.md | `workbuddy://` 深链唤起客户端 + 网页内直接对话 |
 | 端口 | 8765 | 8787 |
 
 ## 快速开始
@@ -64,6 +64,27 @@ WorkBuddy 左侧分组（spaces，根，标记「WB 分组」）
 - 「预览链接」只生成 URL 不唤起客户端；每次跳转写 `jumps` 表，可在「跳转记录」页回溯。
 - 唤起由服务端 `os.startfile` 完成；失败时把 URL 显示在详情面板，可手动复制。
 
+## 网页内对话（不必跳客户端）
+
+「网页对话」标签页可以直接提问并流式看到回复，底层是本机 `codebuddy` CLI 的无头模式：
+
+```
+网页输入 → /api/chat/send (SSE) → codebuddy -p --output-format stream-json
+        → 逐行解析 assistant 文本 → SSE 回推 → 消息落 nav.db
+```
+
+- 会话连续：首轮 `--session-id <id>` 建会话，后续 `--resume <id>` 续接（实测第二轮能复述第一轮内容）。
+- 从问题详情点「在网页里问这个」会创建对话并预填提问，**首轮自动带上该问题的标题、分类路径、状态、背景、原单据、关联会话 ID**。
+- 消息与对话列表存在 `chats` / `chat_messages` 表，刷新页面不丢。
+- 默认只读工具集 `Read,Glob,Grep,WebFetch,WebSearch,LSP,ToolSearch,DeferExecuteTool,ViewImage`，不给 Bash/Edit/Write；
+  cwd 固定 `I:/OSGame/hytree`，只监听 127.0.0.1，超时 300s。
+- 可选配置：`HT_CHAT_CWD` / `HT_CHAT_ADD_DIR` / `HT_CHAT_TOOLS` / `HT_CHAT_TIMEOUT`；
+  新建对话时可指定 `--model`（留空用 CLI 默认模型）。
+- 宿主注入的 `CODEBUDDY_*` 凭据/项目变量在子进程里被剥离，否则独立 CLI 读不到自己的登录态。
+
+**边界**：这是 CLI 自己的会话，**不是 WorkBuddy 桌面客户端里那个会话**；要回原会话仍用 `workbuddy://chat/<id>` 深链。
+CLI 需已登录（本机已登录；必要时终端执行 `codebuddy` → `/login`）。
+
 ## 四类数据源
 
 | source | 来源 | 录入方式 |
@@ -78,7 +99,7 @@ WorkBuddy 左侧分组（spaces，根，标记「WB 分组」）
 ## 控制台操作
 
 三栏：左侧分类树（折叠、计数含子树）、中间问题列表（关键词 + 状态 + 来源筛选）、右侧详情（编辑 + 跳转）。
-顶部「同步 WorkBuddy」「自动归类」；标签页还有「WorkBuddy 会话」「跳转记录」「说明」。
+顶部「同步 WorkBuddy」「自动归类」；标签页还有「网页对话」「WorkBuddy 会话」「跳转记录」「说明」。
 
 ## API
 
@@ -90,6 +111,9 @@ WorkBuddy 左侧分组（spaces，根，标记「WB 分组」）
 | POST | `/api/category/save` `/api/category/delete` | 分类增改删 |
 | POST | `/api/sync` `/api/classify` `/api/session/promote` | 同步、自动归类、会话提升 |
 | GET | `/api/sessions?q=&unlinked=1` `/api/spaces` `/api/jumps` | 会话索引、分组、跳转日志 |
+| GET | `/api/chat/config` `/api/chats` `/api/chat/history?chat_id=` | CLI 可用性、对话列表、消息历史 |
+| POST | `/api/chat/new` `/api/chat/delete` | 新建/删除网页对话 |
+| POST | `/api/chat/send` `{chat_id,text}` | **SSE 流式对话**（`text/event-stream`，逐事件 `data: {...}`） |
 | GET | `/api/link/preview?issue_id=&mode=auto\|chat\|task\|origin` | 只生成链接，不唤起客户端 |
 | POST | `/api/jump` `{issue_id, mode}` 或 `{session_id, mode:"chat"}` | 唤起 WorkBuddy 并记日志 |
 
@@ -101,6 +125,7 @@ WorkBuddy 左侧分组（spaces，根，标记「WB 分组」）
 | `nav_store.py` | 分类树、问题台账、会话索引、跳转日志、关键词归类规则 |
 | `wb_import.py` | WorkBuddy 主库**只读**同步、会话提升 |
 | `wb_links.py` | `workbuddy://` 深链构造与唤起 |
+| `wb_chat.py` | 网页内对话：CLI 无头桥接、SSE 事件生成、对话/消息落库 |
 | `web/index.html` | 单文件控制台（原生 JS） |
 | `nav.db` | 本地数据（gitignore；DELETE journal，不启用 WAL，避免 -wal/-shm 反复生成删除） |
 | `legacy/` | 旧模型树全部代码、旧 `hytree.db`、旧 README（`legacy/README_model_tree.md`） |
@@ -119,3 +144,5 @@ python -u app.py serve --port 8787       # 浏览器打开 http://127.0.0.1:8787
 页面内确认：左侧树按 WorkBuddy 分组展开 → 点某问题域看问题列表 → 编辑详情保存 →
 「预览链接」显示 `workbuddy://chat/...` 或 `workbuddy://task?action=start...` →
 点「自动跳转」应唤起 WorkBuddy 并打开对应会话或新建带上下文的任务 →「跳转记录」出现一条日志。
+切到「网页对话」→ 新建对话并发送一句 → 应逐字流式出现回复、消息历史可刷新重现；
+从问题详情点「在网页里问这个」→ 应自动切到对话页并带问题背景。

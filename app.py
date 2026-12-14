@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import nav_store as store
+import wb_chat
 import wb_import
 import wb_links
 
@@ -75,6 +76,28 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, exc: Exception) -> None:
         self._json({"error": str(exc)}, 400)
 
+    def _sse_chat(self, payload: dict) -> None:
+        """网页对话：把 CLI 的 stream-json 逐行翻译成 SSE 事件推给前端。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            for ev in wb_chat.send_stream(payload.get("chat_id", ""), payload.get("text", "")):
+                data = json.dumps(ev, ensure_ascii=False).encode("utf-8")
+                self.wfile.write(b"data: " + data + b"\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 前端关闭/切页，生成器结束后子进程会自行退出
+        except Exception as exc:
+            try:
+                self.wfile.write(b"data: " + json.dumps({"type": "error", "text": str(exc)},
+                                                        ensure_ascii=False).encode("utf-8") + b"\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
     # ------------------------------------------------------------ GET
     def do_GET(self) -> None:
         u = urllib.parse.urlparse(self.path)
@@ -114,6 +137,12 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT * FROM spaces ORDER BY sort_order, name")]})
             elif u.path == "/api/jumps":
                 self._json({"jumps": store.jumps(int(q.get("limit", "50")))})
+            elif u.path == "/api/chat/config":
+                self._json(wb_chat.status())
+            elif u.path == "/api/chats":
+                self._json({"chats": wb_chat.chats()})
+            elif u.path == "/api/chat/history":
+                self._json({"messages": wb_chat.messages(q.get("chat_id", ""))})
             elif u.path == "/api/link/preview":
                 iid = q.get("issue_id", "")
                 iss = store.issue(iid) if iid else None
@@ -144,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         try:
             p = self._body()
+            if u.path == "/api/chat/send":
+                self._sse_chat(p)
+                return
             if u.path == "/api/sync":
                 self._json(sync_once(False))
             elif u.path == "/api/classify":
@@ -158,6 +190,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(store.delete_category(p.get("id", "")))
             elif u.path == "/api/session/promote":
                 self._json(wb_import.promote(p.get("session_id", "")))
+            elif u.path == "/api/chat/new":
+                self._json(wb_chat.new_chat(p.get("issue_id", ""), p.get("title", ""), p.get("model", "")))
+            elif u.path == "/api/chat/delete":
+                self._json(wb_chat.delete_chat(p.get("id", "")))
             elif u.path == "/api/jump":
                 self._json(wb_links.jump(p))
             else:
