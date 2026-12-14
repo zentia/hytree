@@ -298,6 +298,25 @@ def merge_category(src_id: str, dst_id: str) -> dict:
     ts = now_ms()
     with _LOCK:
         c = conn()
+        # 目标下已有同名自动子分类时先归并，否则合并后会出现成对重名的问题域节点
+        twins_merged = 0
+        src_children = [dict(r) for r in c.execute(
+            "SELECT id,name,auto FROM categories WHERE parent_id=?", (src_id,))]
+        for ch in src_children:
+            if not ch["auto"]:
+                continue
+            twin = c.execute(
+                "SELECT id FROM categories WHERE parent_id=? AND name=? AND auto=1 AND id<>? "
+                "ORDER BY created_at,id LIMIT 1", (dst_id, ch["name"], ch["id"])).fetchone()
+            if not twin:
+                continue
+            keep = twin["id"]
+            c.execute("UPDATE issues SET category_id=?, updated_at=? WHERE category_id=?",
+                      (keep, ts, ch["id"]))
+            c.execute("UPDATE categories SET parent_id=?, updated_at=? WHERE parent_id=?",
+                      (keep, ts, ch["id"]))
+            c.execute("DELETE FROM categories WHERE id=?", (ch["id"],))
+            twins_merged += 1
         children = c.execute("SELECT COUNT(*) n FROM categories WHERE parent_id=?", (src_id,)).fetchone()["n"]
         issues_n = c.execute("SELECT COUNT(*) n FROM issues WHERE category_id=?", (src_id,)).fetchone()["n"]
         c.execute("UPDATE categories SET parent_id=?, updated_at=? WHERE parent_id=?",
@@ -307,11 +326,12 @@ def merge_category(src_id: str, dst_id: str) -> dict:
         merged_space = ""
         if src["wb_space_id"]:
             try:
-                arr = json.loads(get_meta(MERGED_SPACES_KEY, "[]"))
+                arr = json.loads(get_meta(MERGED_SPACES_KEY, "{}"))
             except ValueError:
-                arr = []
-            if src["wb_space_id"] not in arr:
-                arr.append(src["wb_space_id"])
+                arr = {}
+            if isinstance(arr, list):          # 兼容早期只记 space_id 的名单
+                arr = {sid: "" for sid in arr}
+            arr[src["wb_space_id"]] = dst_id  # 记录承接该分组的目标根
             c.execute("INSERT INTO meta(key,value) VALUES(?,?) "
                       "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                       (MERGED_SPACES_KEY, json.dumps(arr)))
@@ -322,7 +342,8 @@ def merge_category(src_id: str, dst_id: str) -> dict:
         c.execute("DELETE FROM categories WHERE id=?", (src_id,))
         c.commit()
     return {"src": src_id, "dst": dst_id, "children_moved": children,
-            "issues_moved": issues_n, "deleted_src": True, "space_kept": merged_space}
+            "issues_moved": issues_n, "twins_merged": twins_merged,
+            "deleted_src": True, "space_kept": merged_space}
 
 
 def category_path(cid: str, cats: dict[str, dict] | None = None) -> str:
@@ -515,9 +536,10 @@ def ensure_space_roots() -> int:
         existing = {r["wb_space_id"]: r["id"] for r in conn().execute(
             "SELECT id, wb_space_id FROM categories WHERE wb_space_id <> ''")}
         try:
-            merged = set(json.loads(get_meta(MERGED_SPACES_KEY, "[]")))
+            mm = json.loads(get_meta(MERGED_SPACES_KEY, "{}"))
         except ValueError:
-            merged = set()
+            mm = {}
+        merged = set(mm.keys()) if isinstance(mm, dict) else set(mm)
     ts, made = now_ms(), 0
     with _LOCK:
         c = conn()
@@ -536,11 +558,43 @@ def ensure_space_roots() -> int:
     return made
 
 
+def dedupe_auto_nodes() -> dict:
+    """同一父节点下、同名且 auto=1 的问题域节点归并为最早的一个。
+
+    合并两个 WorkBuddy 分组根时，源根的同名问题域子分类会被改挂到目标根下，
+    形成重名节点；只归一自动节点，用户手工建的同名分类（auto=0）不动。
+    """
+    with _LOCK:
+        c = conn()
+        rows = [dict(r) for r in c.execute(
+            "SELECT id,parent_id,name,created_at FROM categories "
+            "WHERE auto=1 AND parent_id IS NOT NULL ORDER BY created_at,id")]
+        groups: dict[tuple[str, str], list[str]] = {}
+        for r in rows:
+            groups.setdefault((r["parent_id"], r["name"]), []).append(r["id"])
+        merged, moved = 0, 0
+        ts = now_ms()
+        for (_parent, _name), ids in groups.items():
+            if len(ids) < 2:
+                continue
+            keep = ids[0]
+            for dup in ids[1:]:
+                moved += c.execute("SELECT COUNT(*) n FROM issues WHERE category_id=?", (dup,)).fetchone()["n"]
+                c.execute("UPDATE issues SET category_id=?, updated_at=? WHERE category_id=?", (keep, ts, dup))
+                c.execute("UPDATE categories SET parent_id=?, updated_at=? WHERE parent_id=?", (keep, ts, dup))
+                c.execute("DELETE FROM categories WHERE id=?", (dup,))
+                merged += 1
+        if merged:
+            c.commit()
+    return {"nodes_merged": merged, "issues_moved": moved}
+
+
 def ensure_domain_node(root_id: str, domain: str) -> str:
     """在某个分组根下确保存在一个问题域二级分类，返回其 id。"""
     with _LOCK:
         c = conn()
-        r = c.execute("SELECT id FROM categories WHERE parent_id=? AND name=?", (root_id, domain)).fetchone()
+        r = c.execute("SELECT id FROM categories WHERE parent_id=? AND name=? "
+                      "ORDER BY created_at,id LIMIT 1", (root_id, domain)).fetchone()
         if r:
             return r["id"]
         cid = new_id("cat")
@@ -555,8 +609,9 @@ def ensure_domain_node(root_id: str, domain: str) -> str:
 
 
 def auto_classify() -> dict:
-    """把未分类的会话型问题挂到「左侧分组 / 问题域」两级树下。"""
+    """先归并重名自动节点，再把未分类/自动节点下的问题挂到「左侧分组 / 问题域」两级树下。"""
     ensure_space_roots()
+    dedup = dedupe_auto_nodes()
     with _LOCK:
         roots = {r["wb_space_id"]: r["id"] for r in conn().execute(
             "SELECT id, wb_space_id FROM categories WHERE wb_space_id <> ''")}
@@ -585,9 +640,34 @@ def auto_classify() -> dict:
         rows = [dict(r) for r in conn().execute(
             "SELECT i.*, s.title AS s_title, s.cwd AS s_cwd FROM issues i "
             "LEFT JOIN sessions s ON s.id=i.session_id WHERE " + cond, args)]
+    try:
+        mm = json.loads(get_meta(MERGED_SPACES_KEY, "{}"))
+    except ValueError:
+        mm = {}
+    merged_map = mm if isinstance(mm, dict) else {x: "" for x in mm}
+    cats_map = {x["id"]: x for x in categories()}
+
+    def root_of(cid: str) -> str:
+        """返回某分类所在的根 id；用于被合并分组的问题保持在当前根下。"""
+        cur, seen = cid, set()
+        while cur and cur in cats_map and cur not in seen:
+            seen.add(cur)
+            p = cats_map[cur]["parent_id"] or ""
+            if not p:
+                return cur
+            cur = p
+        return ""
+
     changed = 0
     for r in rows:
-        root = roots.get(r["space_id"] or "", misc_id)
+        sid = r["space_id"] or ""
+        root = roots.get(sid, "")
+        if not root and sid in merged_map:
+            # 分组根已被合并：优先用记录的目标根，旧记录则沿用问题当前所在根
+            target = merged_map[sid]
+            root = target if target in cats_map else (root_of(r["category_id"] or "") or misc_id)
+        if not root:
+            root = misc_id
         domain = suggest_domain(r["title"], r["detail"], r.get("s_cwd") or "")
         node = ensure_domain_node(root, domain)
         with _LOCK:
@@ -595,7 +675,8 @@ def auto_classify() -> dict:
                            (node, now_ms(), r["id"]))
             conn().commit()
         changed += 1
-    return {"classified": changed, "roots": len(roots)}
+    return {"classified": changed, "roots": len(roots),
+            "deduped": dedup["nodes_merged"], "dedup_issues_moved": dedup["issues_moved"]}
 
 
 # ---------------------------------------------------------------- 跳转日志

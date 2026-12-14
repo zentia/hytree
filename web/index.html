@@ -659,7 +659,8 @@ $('#merge-ok').onclick=async()=>{
     $('#merge-modal').classList.add('hidden');
     if(STATE.cat===MERGE_SRC) STATE.cat=dst;
     await loadTree(); loadIssues();
-    toast(`已合并：${r.children_moved} 个子分类、${r.issues_moved} 条问题改挂到目标`);
+    toast(`已合并：${r.children_moved} 个子分类、${r.issues_moved} 条问题改挂到目标`
+          + (r.twins_merged ? `，${r.twins_merged} 个同名子分类已归并` : ''));
   }catch(e){ toast(e.message,true); }
 };
 
@@ -736,7 +737,8 @@ $('#btn-sync').onclick = async () => {
   }catch(e){ toast(e.message,true); }
 };
 $('#btn-classify').onclick = async () => {
-  try{ const r=await api('/api/classify',{}); await refreshAll(); toast(`已自动归类 ${r.classified} 条未分类问题`); }
+  try{ const r=await api('/api/classify',{}); await refreshAll();
+    toast(`已自动归类 ${r.classified} 条问题` + (r.deduped ? `，并归并 ${r.deduped} 个重名子分类（${r.dedup_issues_moved} 条问题改挂）` : '')); }
   catch(e){ toast(e.message,true); }
 };
 let qTimer;
