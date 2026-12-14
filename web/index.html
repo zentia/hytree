@@ -65,15 +65,6 @@
   .badge.resolved{color:var(--ok)} .badge.archived{color:var(--muted)}
   .badge.feedback{color:var(--purple)} .badge.bug{color:var(--err)}
   /* detail */
-  .form{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
-  .field{display:flex;flex-direction:column;gap:4px}
-  .field > label{font-size:11px;color:var(--muted)}
-  .field input,.field select,.field textarea{width:100%}
-  .field textarea{resize:vertical;min-height:90px;line-height:1.6}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .jumpbox{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel2)}
-  .jumpbox h3{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:600}
-  .btns{display:flex;gap:7px;flex-wrap:wrap}
   .url{font-size:11px;color:var(--muted);word-break:break-all;margin-top:8px;font-family:Consolas,monospace}
   .empty{padding:30px 16px;color:var(--muted);text-align:center;font-size:12px}
   #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--panel3);
@@ -96,10 +87,6 @@
   .session-row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .muted{color:var(--muted)}
   /* chat */
-  .col-chats{width:280px;border-right:1px solid var(--line);flex:none;background:var(--panel)}
-  .chat-item{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12px}
-  .chat-item:hover{background:var(--panel2)} .chat-item.on{background:var(--chip);border-left:3px solid var(--accent);padding-left:9px}
-  .chat-item .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .msgs{padding:16px;display:flex;flex-direction:column;gap:12px}
   .msg{max-width:820px;white-space:pre-wrap;word-break:break-word;border-radius:9px;padding:9px 13px;
        border:1px solid var(--line);background:var(--panel2);font-size:13px;line-height:1.75}
@@ -133,8 +120,7 @@
   <button id="btn-classify" class="warn">自动归类</button>
 </header>
 <div class="tabs">
-  <button class="on" data-tab="issues">问题台账</button>
-  <button data-tab="chat">网页对话</button>
+  <button class="on" data-tab="issues">问题台账 · 对话</button>
   <button data-tab="sessions">WorkBuddy 会话</button>
   <button data-tab="jumps">跳转记录</button>
   <button data-tab="help">说明</button>
@@ -158,28 +144,26 @@
       <button id="btn-new" class="primary">+ 新建问题</button></div>
     <div class="scroll" id="list"></div>
   </div>
-  <!-- 右：详情 -->
+  <!-- 右：直接对话（点问题即进对话，不再有详情表单） -->
   <div class="col col-detail" id="view-issues-c">
-    <div class="scroll"><div id="detail" class="form"><div class="empty">从中间列表选择一条问题</div></div></div>
-  </div>
-  <!-- 网页对话 -->
-  <div class="col hidden" id="view-chat" style="flex:1;flex-direction:row">
-    <div class="col col-chats">
-      <div class="chead"><span>对话</span><span class="spacer"></span><button id="btn-new-chat" class="primary">+ 新对话</button></div>
-      <div class="scroll" id="chat-list"></div>
-      <div class="chead" style="border-top:1px solid var(--line);border-bottom:0">
-        <span class="muted" style="font-size:11px" id="chat-status"></span><span class="spacer"></span>
-        <button id="btn-del-chat" class="del">删除</button></div>
+    <div class="chead">
+      <span id="chat-title">选一条问题开始对话</span>
+      <span class="spacer"></span>
+      <span class="muted" id="chat-status" style="font-size:11px"></span>
+      <select id="chat-pick" title="该问题的对话"></select>
+      <button id="btn-new-chat">+ 新对话</button>
+      <button id="btn-jump-auto" class="go" title="自动跳转：有原会话跳原会话，否则新建处理">↗ 跳转</button>
+      <button id="btn-jump-chat" title="回到 WorkBuddy 原会话">原会话</button>
+      <button id="btn-jump-task" title="在 WorkBuddy 新建带上下文的任务">新建处理</button>
+      <button id="btn-jump-origin" title="打开原单据">原单据</button>
     </div>
-    <div class="col" style="flex:1;min-width:0">
-      <div class="chead"><span id="chat-title">网页对话</span><span class="spacer"></span>
-        <span class="muted" style="font-size:11px">本机 codebuddy CLI 无头模式 · 只读工具 · 127.0.0.1</span></div>
-      <div class="scroll" id="chat-msgs"><div class="msgs" id="msgs"><div class="empty">选一条对话，或从问题详情点「在网页里问这个」</div></div></div>
-      <div class="typing" id="typing"></div>
-      <div class="composer">
-        <textarea id="chat-input" placeholder="输入消息… Enter 发送，Shift+Enter 换行"></textarea>
-        <button class="primary" id="btn-send">发送</button>
-      </div>
+    <div class="url" id="chat-link" style="padding:0 12px"></div>
+    <div class="scroll" id="chat-msgs"><div class="msgs" id="msgs">
+      <div class="empty">点击中间列表的任意问题，直接进入对话（自动带入原会话历史）</div></div></div>
+    <div class="typing" id="typing"></div>
+    <div class="composer">
+      <textarea id="chat-input" placeholder="输入消息… Enter 发送，Shift+Enter 换行"></textarea>
+      <button class="primary" id="btn-send">发送</button>
     </div>
   </div>
   <!-- 其它视图 -->
@@ -220,7 +204,7 @@
 <div id="ctxmenu" class="ctxmenu hidden"></div>
 
 <script>
-let STATE = { cat:'', issue:'', tab:'issues', chat:'', sending:false,
+let STATE = { cat:'', issue:'', tab:'issues', chat:'', chatIssue:'', sending:false,
               tree:[], cats:[], catPaths:{}, issues:[], spaces:[] };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -327,76 +311,10 @@ async function loadIssues(){
 }
 $('#list').addEventListener('click', e => {
   const it = e.target.closest('[data-issue]'); if(!it) return;
-  STATE.issue = it.dataset.issue; loadIssues(); loadDetail();
+  STATE.issue = it.dataset.issue; loadIssues(); openChatForIssue(STATE.issue);
 });
 
-/* ---------------- 详情 ---------------- */
-async function loadDetail(){
-  if(!STATE.issue){ $('#detail').innerHTML='<div class="empty">从中间列表选择一条问题</div>'; return; }
-  const i = await api('/api/issue?id='+encodeURIComponent(STATE.issue));
-  const opts = ['<option value="">（未分类）</option>', ...STATE.cats.map(c=>
-    `<option value="${c.id}" ${c.id===i.category_id?'selected':''}>${esc(STATE.catPaths[c.id])}</option>`)].join('');
-  $('#detail').innerHTML = `
-    <div class="chead" style="margin:-14px -16px 4px;padding:9px 16px">
-      <span>${esc(i.id)}</span><span class="spacer"></span><span class="muted">更新 ${fmt(i.updated_at)}</span></div>
-    <div class="field"><label>标题</label><input type="text" id="d-title" value="${esc(i.title)}" /></div>
-    <div class="field"><label>问题描述 / 背景</label><textarea id="d-detail">${esc(i.detail)}</textarea></div>
-    <div class="field"><label>分类路径</label><select id="d-cat">${opts}</select></div>
-    <div class="grid2">
-      <div class="field"><label>状态</label><select id="d-status">${Object.entries(ST).map(([k,v])=>
-        `<option value="${k}" ${k===i.status?'selected':''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>严重度</label><select id="d-severity">${['low','normal','high','critical'].map(v=>
-        `<option value="${v}" ${v===i.severity?'selected':''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>来源</label><select id="d-source">${Object.entries(SRC).map(([k,v])=>
-        `<option value="${k}" ${k===i.source?'selected':''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>标签（逗号分隔）</label><input type="text" id="d-tags" value="${esc(i.tags)}" /></div>
-    </div>
-    <div class="field"><label>关联 WorkBuddy 会话 ID（可粘贴会话 ID）</label>
-      <input type="text" id="d-session" value="${esc(i.session_id)}" placeholder="留空则用「新建处理」跳转" /></div>
-    <div class="grid2">
-      <div class="field"><label>原单据链接（AISee / TAPD / 企微文档）</label>
-        <input type="text" id="d-url" value="${esc(i.origin_url)}" /></div>
-      <div class="field"><label>外部编号（fid / bug id / 工单号）</label>
-        <input type="text" id="d-ext" value="${esc(i.external_id)}" /></div>
-    </div>
-    <div class="btns"><button class="primary" id="d-save">保存</button>
-      <button class="go" id="d-ask">在网页里问这个</button>
-      <button class="del" id="d-del">删除问题</button></div>
-    <div class="jumpbox">
-      <h3>跳转到 WorkBuddy</h3>
-      <div class="btns">
-        <button class="go primary" data-jump="auto">自动跳转</button>
-        <button data-jump="chat" ${i.session_id?'':'disabled'}>回到原会话</button>
-        <button data-jump="task">新建处理（带上下文）</button>
-        <button data-jump="origin" ${i.origin_url?'':'disabled'}>打开原单据</button>
-        <button id="d-preview">预览链接</button>
-      </div>
-      <div class="url" id="d-link"></div>
-      <div class="muted" style="font-size:11px;margin-top:6px">
-        有关联会话时自动跳转走 workbuddy://chat/&lt;id&gt;；否则走 workbuddy://task?action=start&amp;prompt=... 新建会话并启动任务。</div>
-    </div>`;
-  $('#d-save').onclick = async () => {
-    const body = {id:i.id,title:$('#d-title').value.trim(),detail:$('#d-detail').value,
-      category_id:$('#d-cat').value,status:$('#d-status').value,severity:$('#d-severity').value,
-      source:$('#d-source').value,tags:$('#d-tags').value.trim(),session_id:$('#d-session').value.trim(),
-      origin_url:$('#d-url').value.trim(),external_id:$('#d-ext').value.trim()};
-    await api('/api/issue/save',body); await refreshAll(); toast('已保存');
-  };
-  $('#d-del').onclick = () => actDelIssue(i.id);
-  $('#d-ask').onclick = () => actAsk(i.id, i.title);
-  $('#detail').querySelectorAll('[data-jump]').forEach(b => b.onclick = async () => {
-    try{ const r = await api('/api/jump',{issue_id:i.id,mode:b.dataset.jump});
-      $('#d-link').textContent = r.url;
-      toast(r.opened ? `已唤起 WorkBuddy（${r.kind}）` : `唤起失败，链接已显示：${r.error}`, !r.opened);
-    }catch(e){ toast(e.message,true); }
-  });
-  $('#d-preview').onclick = async () => {
-    try{ const r = await api('/api/link/preview?issue_id='+encodeURIComponent(i.id));
-      $('#d-link').textContent = r.url;
-      if(r.prompt) toast('右侧链接为 task 深链，prompt 已按问题内容生成');
-    }catch(e){ toast(e.message,true); }
-  };
-}
+/* ---------------- 动作函数（按钮 / 右键菜单共用，详情表单已移除） ---------------- */
 async function actNewIssue(cid){
   const cat = cid === undefined ? (STATE.cat||'') : (cid||'');
   const title = prompt('新问题标题'); if(!title) return;
@@ -415,24 +333,67 @@ async function actRenameIssue(iid){
     await refreshAll(); toast('已重命名问题');
   }catch(e){ toast(e.message,true); }
 }
+async function actSetStatus(iid){
+  try{
+    const i = await api('/api/issue?id='+encodeURIComponent(iid));
+    const s = prompt('状态：open（待处理）/ doing（处理中）/ resolved（已解决）/ archived（已归档）', i.status);
+    if(!s || !['open','doing','resolved','archived'].includes(s.trim())) return;
+    await api('/api/issue/save',{...i,status:s.trim()});
+    await refreshAll(); toast('状态已更新');
+  }catch(e){ toast(e.message,true); }
+}
+async function actMoveCat(iid){
+  try{
+    const i = await api('/api/issue?id='+encodeURIComponent(iid));
+    const cur = STATE.catPaths[i.category_id] || '未分类';
+    const p = prompt('目标分类路径（与左侧分类树一致，留空 = 未分类）', cur);
+    if(p===null) return;
+    let cid='';
+    if(p.trim()){
+      const c = STATE.cats.find(x=>STATE.catPaths[x.id]===p.trim());
+      if(!c) return toast('没找到这个路径对应的分类', true);
+      cid=c.id;
+    }
+    await api('/api/issue/save',{...i,category_id:cid});
+    await refreshAll(); toast('分类已调整');
+  }catch(e){ toast(e.message,true); }
+}
 async function actDelIssue(iid){
   if(!confirm('删除这条问题？（只删导航台台账，不影响 WorkBuddy 会话）')) return;
   try{
     await api('/api/issue/delete',{id:iid});
     if(STATE.issue===iid) STATE.issue='';
+    if(STATE.chatIssue===iid){
+      STATE.chatIssue=''; STATE.chat='';
+      $('#msgs').innerHTML='<div class="empty">点击中间列表的任意问题，直接进入对话</div>';
+      $('#chat-title').textContent='选一条问题开始对话';
+    }
     await refreshAll(); toast('已删除');
   }catch(e){ toast(e.message,true); }
 }
-async function actAsk(iid, title){
+async function actJump(mode){
+  const iid = STATE.chatIssue || STATE.issue;
+  if(!iid) return toast('请先选一条问题', true);
   try{
-    const c = await api('/api/chat/new',{issue_id:iid});
-    STATE.chat=c.id;
-    document.querySelector('.tabs button[data-tab="chat"]').click();
-    await loadChats(); await loadChatHistory();
-    $('#chat-input').value = `请帮我分析并给出处理方案：${title||''}`;
+    const r = await api('/api/jump',{issue_id:iid,mode});
+    $('#chat-link').textContent = r.opened ? '' : r.url;
+    toast(r.opened ? `已唤起 WorkBuddy（${r.kind}）` : `唤起失败，链接已显示：${r.error}`, !r.opened);
+  }catch(e){ toast(e.message,true); }
+}
+async function openChatForIssue(iid){
+  try{
+    STATE.chatIssue = iid;
+    const j = await api('/api/chats');
+    let c = j.chats.find(x=>x.issue_id===iid), created=false;
+    if(!c){ c = await api('/api/chat/new',{issue_id:iid}); created=true; }
+    STATE.chat = c.id;
+    const iss = STATE.issues.find(x=>x.id===iid);
+    $('#chat-title').textContent = (iss ? iss.title : '对话')
+      + (created && c.imported ? ` · 已带入 ${c.imported} 条原会话消息` : '');
+    $('#chat-link').textContent = '';
+    await loadChats(); await loadChatHistory(); updateJumpButtons();
     $('#chat-input').focus();
-    toast(c.imported ? `已带入原会话 ${c.imported} 条历史消息，首轮也会注入 CLI`
-                     : '已创建网页对话；该问题没有可读取的原会话历史');
+    if(created && c.imported) toast(`已带入原会话 ${c.imported} 条历史消息，首轮也会注入 CLI`);
   }catch(e){ toast(e.message,true); }
 }
 $('#btn-new').onclick = () => actNewIssue();
@@ -484,32 +445,37 @@ function bubble(role, text, cls, origin){
 async function loadChats(){
   const [j,cfg] = await Promise.all([api('/api/chats'),api('/api/chat/config')]);
   $('#chat-status').textContent = cfg.available ? 'CLI 已就绪' : ('CLI 不可用：'+(cfg.error||''));
-  $('#chat-list').innerHTML = j.chats.length ? j.chats.map(c=>`
-    <div class="chat-item ${STATE.chat===c.id?'on':''}" data-chat-id="${c.id}">
-      <div class="t">${esc(c.title||'新对话')}</div>
-      <div class="muted" style="font-size:11px">${c.msg_count} 条 · ${fmt(c.updated_at)}</div>
-    </div>`).join('') : '<div class="empty">还没有对话</div>';
-  if(STATE.chat) $('#chat-title').textContent = (j.chats.find(c=>c.id===STATE.chat)||{}).title||'网页对话';
+  const mine = j.chats.filter(c=>!STATE.chatIssue || c.issue_id===STATE.chatIssue);
+  const sel=$('#chat-pick');
+  sel.innerHTML = mine.length
+    ? mine.map(c=>`<option value="${c.id}" ${c.id===STATE.chat?'selected':''}>${esc((c.title||'新对话').slice(0,34))} · ${c.msg_count} 条 · ${fmt(c.updated_at)}</option>`).join('')
+    : '<option value="">（该问题还没有对话）</option>';
+  if(STATE.chat) sel.value=STATE.chat;
 }
-$('#chat-list').addEventListener('click', async e => {
-  const it=e.target.closest('[data-chat-id]'); if(!it)return;
-  STATE.chat=it.dataset.chatId; await loadChats(); await loadChatHistory();
-});
+$('#chat-pick').onchange = async e => { STATE.chat=e.target.value; if(STATE.chat) await loadChatHistory(); };
 async function loadChatHistory(){
-  if(!STATE.chat){ $('#msgs').innerHTML='<div class="empty">选一条对话，或从问题详情点「在网页里问这个」</div>'; return; }
+  if(!STATE.chat){ $('#msgs').innerHTML='<div class="empty">点击中间列表的任意问题，直接进入对话</div>'; return; }
   const j=await api('/api/chat/history?chat_id='+encodeURIComponent(STATE.chat));
   $('#msgs').innerHTML='';
   j.messages.length ? j.messages.forEach(m=>bubble(m.role,m.text,'',m.origin||'web'))
-                    : $('#msgs').innerHTML='<div class="empty">开始提问吧</div>';
+                    : $('#msgs').innerHTML='<div class="empty">开始提问吧，首轮会自动带上问题背景与原会话历史</div>';
 }
 $('#btn-new-chat').onclick = async () => {
-  const c=await api('/api/chat/new',{}); STATE.chat=c.id; await loadChats(); await loadChatHistory(); $('#chat-input').focus();
+  if(!STATE.chatIssue) return toast('请先选一条问题',true);
+  try{
+    const c=await api('/api/chat/new',{issue_id:STATE.chatIssue});
+    STATE.chat=c.id; await loadChats(); await loadChatHistory(); $('#chat-input').focus();
+    toast(c.imported ? `新对话已带入 ${c.imported} 条原会话消息` : '已新建对话');
+  }catch(e){ toast(e.message,true); }
 };
-$('#btn-del-chat').onclick = async () => {
-  if(!STATE.chat) return toast('请先选中对话',true);
-  if(!confirm('删除这条网页对话及其消息？')) return;
-  await api('/api/chat/delete',{id:STATE.chat}); STATE.chat=''; await loadChats(); await loadChatHistory();
-};
+function updateJumpButtons(){
+  const i=STATE.issues.find(x=>x.id===(STATE.chatIssue||STATE.issue))||{};
+  $('#btn-jump-auto').disabled=!i.id; $('#btn-jump-task').disabled=!i.id;
+  $('#btn-jump-chat').disabled=!i.session_id; $('#btn-jump-origin').disabled=!i.origin_url;
+}
+['auto','chat','task','origin'].forEach(mode=>{
+  const b=$('#btn-jump-'+mode); if(b) b.onclick=()=>actJump(mode);
+});
 async function sendChat(){
   if(STATE.sending) return;
   if(!STATE.chat){ toast('请先新建或选中对话',true); return; }
@@ -593,11 +559,13 @@ $('#list').addEventListener('contextmenu', e => {
   const it=e.target.closest('[data-issue]');
   if(it){
     const iid=it.dataset.issue, cur=STATE.issues.find(x=>x.id===iid);
-    STATE.issue=iid; loadIssues(); loadDetail();
+    STATE.issue=iid; loadIssues(); openChatForIssue(iid);
     showCtx(e, cur?cur.title:'问题', [
       {label:'重命名问题', fn:()=>actRenameIssue(iid)},
-      {label:'在网页里问这个', fn:()=>actAsk(iid, cur?cur.title:'')},
+      {label:'设置状态', fn:()=>actSetStatus(iid)},
+      {label:'移到分类…', fn:()=>actMoveCat(iid)},
       {sep:true},
+      {label:'↗ 自动跳转到 WorkBuddy', fn:()=>actJump('auto')},
       {label:'删除问题', fn:()=>actDelIssue(iid), danger:true},
     ]);
   }else{
@@ -628,16 +596,14 @@ $('#sq').oninput = () => { clearTimeout(qTimer); qTimer=setTimeout(loadSessions,
 $('#sunlinked').onchange = loadSessions;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   STATE.tab=b.dataset.tab; document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
-  ['view-issues-a','view-issues-b','view-issues-c','view-chat','view-sessions','view-jumps','view-help'].forEach(id=>{
+  ['view-issues-a','view-issues-b','view-issues-c','view-sessions','view-jumps','view-help'].forEach(id=>{
     const isIssues=id.startsWith('view-issues');
     $(`#${id}`).classList.toggle('hidden', isIssues ? STATE.tab!=='issues' : id!=='view-'+STATE.tab);
   });
-  if(STATE.tab==='chat') loadChats();
   if(STATE.tab==='sessions') loadSessions(); if(STATE.tab==='jumps') loadJumps();
 });
 async function refreshAll(){ await loadOverview(); await loadTree(); await loadIssues();
-  if(STATE.issue) await loadDetail();
-  if(STATE.tab==='chat') await loadChats();
+  if(STATE.tab==='issues'){ await loadChats(); updateJumpButtons(); }
   if(STATE.tab==='sessions') await loadSessions();
 }
 refreshAll().catch(e=>toast('初始化失败：'+e.message,true));
