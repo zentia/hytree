@@ -93,6 +93,28 @@
   .msg.user{background:var(--chip);align-self:flex-end;border-color:var(--accent)}
   .msg.assistant{align-self:flex-start}
   .msg .who{font-size:10px;color:var(--muted);margin-bottom:4px}
+  .msg .body{white-space:normal}
+  .msg .body h1,.msg .body h2,.msg .body h3,.msg .body h4{margin:10px 0 6px;font-size:14px;color:var(--fg)}
+  .msg .body h1{font-size:16px} .msg .body h2{font-size:15px}
+  .msg .body p{margin:0 0 8px} .msg .body p:last-child{margin-bottom:0}
+  .msg .body strong{font-weight:700;color:var(--fg)}
+  .msg .body em{color:var(--muted)}
+  .msg .body del{color:var(--muted)}
+  .msg .body code.inline{background:var(--panel3);border-radius:4px;padding:1px 5px;
+       font:12px Consolas,monospace;color:var(--warn)}
+  .msg .body pre{background:#0b0f16;border:1px solid var(--line);border-radius:7px;
+       padding:10px 12px;margin:8px 0;overflow-x:auto;white-space:pre;cursor:copy;
+       font:12px/1.6 Consolas,monospace}
+  .msg .body pre code{font:inherit;color:var(--fg);background:none;padding:0}
+  .msg .body table{border-collapse:collapse;margin:8px 0;display:block;overflow-x:auto;font-size:12px}
+  .msg .body th,.msg .body td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
+  .msg .body th{background:var(--panel3);font-weight:600}
+  .msg .body ul,.msg .body ol{margin:6px 0;padding-left:22px}
+  .msg .body li{margin:2px 0}
+  .msg .body blockquote{border-left:3px solid var(--accent);margin:6px 0;padding:2px 10px;color:var(--muted)}
+  .msg .body hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+  .msg .body a{color:var(--accent);text-decoration:none}
+  .msg .body a:hover{text-decoration:underline}
   .msg.stream{border-color:var(--ok)}
   .msg.imported{opacity:.85;border-style:dashed}
   .msg.imported .who{color:var(--purple)}
@@ -430,13 +452,75 @@ async function loadJumps(){
 }
 
 /* ---------------- 网页对话 ---------------- */
+/* 轻量 Markdown 渲染（无外部依赖、离线可用）：先转义 HTML，占位符保护代码块/行内代码，
+   再逐行处理块级结构，最后做行内替换。流式未闭合的 ``` 按「到文本末尾」成块。 */
+function mdToHtml(src){
+  const blocks=[], inlines=[];
+  let s = esc(src || '');
+  s = s.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)(```|$)/g, (m,lang,code)=>{
+    const i=blocks.length;
+    blocks.push(`<pre title="点击复制代码块"><code>${code.replace(/\n$/,'')}</code></pre>`);
+    return `\u0000B${i}\u0000`;
+  });
+  s = s.replace(/`([^`\n]+)`/g, (m,code)=>{
+    const i=inlines.length;
+    inlines.push(`<code class="inline">${code}</code>`);
+    return `\u0000I${i}\u0000`;
+  });
+  const inline = t => t
+    .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">[图片] $1</a>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/\u0000I(\d+)\u0000/g, (m,i)=>inlines[+i]||'');
+  let para=[], list=null, quote=[], table=[], out=[];
+  const flushPara = () => { if(para.length){ out.push('<p>'+inline(para.join('<br>'))+'</p>'); para=[]; } };
+  const flushList = () => { if(list){ out.push(`<${list.tag}>`+list.items.map(x=>'<li>'+inline(x)+'</li>').join('')+`</${list.tag}>`); list=null; } };
+  const flushQuote= () => { if(quote.length){ out.push('<blockquote>'+inline(quote.join('<br>'))+'</blockquote>'); quote=[]; } };
+  const flushTable= () => {
+    if(!table.length) return;
+    const rows=table.map(r=>r.replace(/^\||\|$/g,'').split('|').map(c=>c.trim()));
+    const sep=rows.length>=2 && rows[1].every(c=>/^:?-{2,}:?$/.test(c));
+    const head=sep?rows[0]:null, body=sep?rows.slice(2):rows;
+    out.push('<table>'+(head?`<thead><tr>${head.map(c=>`<th>${inline(c)}</th>`).join('')}</tr></thead>`:'')
+      +'<tbody>'+body.map(r=>`<tr>${r.map(c=>`<td>${inline(c)}</td>`).join('')}</tr>`).join('')+'</tbody></table>');
+    table=[];
+  };
+  const flushAll = () => { flushPara(); flushList(); flushQuote(); flushTable(); };
+  for(const line of s.split('\n')){
+    const bm=line.match(/^\u0000B(\d+)\u0000$/);
+    if(bm){ flushAll(); out.push(blocks[+bm[1]]||''); continue; }
+    if(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)){ flushAll(); out.push('<hr>'); continue; }
+    const h=line.match(/^(#{1,6})\s+(.*)$/);
+    if(h){ flushAll(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); continue; }
+    if(/^\s*\|.*\|\s*$/.test(line)){ flushPara(); flushList(); flushQuote(); table.push(line.trim()); continue; }
+    flushTable();
+    const q=line.match(/^&gt;\s?(.*)$/);
+    if(q){ flushPara(); flushList(); quote.push(q[1]); continue; }
+    flushQuote();
+    const li=line.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+    if(li){ flushPara(); const tag=/^\d/.test(li[1])?'ol':'ul';
+      if(!list||list.tag!==tag){ flushList(); list={tag,items:[]}; }
+      list.items.push(li[2]); continue; }
+    flushList();
+    para.push(line);
+  }
+  flushAll();
+  return out.join('');
+}
+document.addEventListener('click', e => {
+  const pre=e.target.closest('.msg .body pre'); if(!pre) return;
+  const txt=(pre.querySelector('code')||{}).textContent||'';
+  if(navigator.clipboard) navigator.clipboard.writeText(txt).then(()=>toast('代码块已复制')).catch(()=>{});
+});
 function bubble(role, text, cls, origin){
   const imported = origin==='wb_session';
   const d=document.createElement('div'); d.className='msg '+role+(cls?' '+cls:'')+(imported?' imported':'');
   const w=document.createElement('div'); w.className='who';
   w.textContent = imported ? (role==='user'?'原会话 · 我':'原会话 · WorkBuddy')
                            : (role==='user'?'我':'WorkBuddy / CLI');
-  const b=document.createElement('div'); b.className='body'; b.textContent=text||'';
+  const b=document.createElement('div'); b.className='body'; b.innerHTML=mdToHtml(text||'');
   d.appendChild(w); d.appendChild(b);
   $('#msgs').appendChild(d);
   $('#chat-msgs').scrollTop=$('#chat-msgs').scrollHeight;
@@ -498,18 +582,18 @@ async function sendChat(){
       for(const p of parts){
         const line=p.split('\n').find(x=>x.startsWith('data: ')); if(!line)continue;
         let ev; try{ ev=JSON.parse(line.slice(6)); }catch(_){ continue; }
-        if(ev.type==='delta'){ acc+=ev.text; body.textContent=acc; $('#chat-msgs').scrollTop=$('#chat-msgs').scrollHeight; }
+        if(ev.type==='delta'){ acc+=ev.text; body.innerHTML=mdToHtml(acc); $('#chat-msgs').scrollTop=$('#chat-msgs').scrollHeight; }
         else if(ev.type==='think'){ $('#typing').textContent='思考中…'; }
         else if(ev.type==='tool'){ $('#typing').textContent='调用工具：'+ev.text; }
         else if(ev.type==='start'){ $('#typing').textContent='CLI 会话 '+ev.cli_session_id+' · 生成中…'; }
-        else if(ev.type==='error'){ acc+='\n[错误] '+ev.text; body.textContent=acc; }
-        else if(ev.type==='done'){ body.textContent=acc||ev.text||'（无回复）'; }
+        else if(ev.type==='error'){ acc+='\n[错误] '+ev.text; body.innerHTML=mdToHtml(acc); }
+        else if(ev.type==='done'){ body.innerHTML=mdToHtml(acc||ev.text||'（无回复）'); }
       }
     }
     body.parentElement.classList.remove('stream');
-    if(!acc) body.textContent='（CLI 未返回内容）';
+    if(!acc) body.innerHTML=mdToHtml('（CLI 未返回内容）');
     $('#typing').textContent='';
-  }catch(e){ body.textContent='[失败] '+e.message; body.parentElement.classList.remove('stream'); $('#typing').textContent=''; }
+  }catch(e){ body.innerHTML=mdToHtml('[失败] '+e.message); body.parentElement.classList.remove('stream'); $('#typing').textContent=''; }
   finally{ STATE.sending=false; $('#btn-send').disabled=false; loadChats(); }
 }
 $('#btn-send').onclick = sendChat;
